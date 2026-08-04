@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from db import get_conn
 from config import SOURCE_EASTMONEY, TREND_DAYS, TREND_TOP
 
-app = FastAPI(title="QDII 额度查询")
+app = FastAPI(title="QDII 额度雷达")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # 仅查询人民币、非后端份额(用户只要人民币能直接购买的)

@@ -1,10 +1,10 @@
-"""QDII 额度查询工具 - 全局配置"""
+"""QDII 额度雷达 - 全局配置"""
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
-DB_PATH = DATA_DIR / "qdii.db"
+DB_PATH = DATA_DIR / "qdii-radar.db"
 
 # ---- 数据源：天天基金(代销) ----
 FUNDCODE_URL = "https://fund.eastmoney.com/js/fundcode_search.js"
