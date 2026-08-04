@@ -215,7 +215,7 @@
 </div>
 
 <div class="panel">
-  <h2>可买额度</h2>
+  <h2>可买额度 <span class="hint">TOP 20 · 按限额降序</span></h2>
   <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
   <tbody id="top-tbody"></tbody></table></div>
 </div>
@@ -234,7 +234,7 @@
 </div>
 
 <div class="panel">
-  <h2>渠道额度差异</h2>
+  <h2>渠道额度差异 <span class="hint">代销 vs 官网直销</span></h2>
   <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销限额</th><th>直销限额</th><th>说明</th></tr></thead>
   <tbody id="cross-tbody"></tbody></table></div>
 </div>
@@ -261,8 +261,8 @@
     </select>
     <select id="sort">
       <option value="buyable">可买优先</option>
-      <option value="limit_desc">限额 高→低</option>
-      <option value="limit_asc">限额 低→高</option>
+      <option value="limit_desc">限额 高到低</option>
+      <option value="limit_asc">限额 低到高</option>
       <option value="code_asc">按代码</option>
       <option value="name_asc">按名称</option>
     </select>
@@ -283,13 +283,23 @@ function clsTag(c){
   if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
   return `<span class="cls cls-other">-</span>`;
 }
-function fmtYuan(v){ return v==null? '' : (v>=10000? (v/10000)+'万元' : v+'元'); }
+function fmtYuan(v){
+  if(v==null) return '';
+  if(v>=10000){ const w=v/10000; return (w%1===0? w : w.toFixed(2).replace(/\.?0+$/,''))+'万元'; }
+  return v+'元';
+}
 function fmtLimit(i){
   if(!i) return '-';
   const s = i.subscribe_status;
   if(s==='限大额') return i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (i.daily_limit_raw || '限大额');
   if(s==='开放申购') return '<span class="muted">不限</span>';
   return '<span class="muted">-</span>';
+}
+function fmtChangeLimit(status, limit){
+  if(status==='限大额') return limit!=null? fmtYuan(limit) : '限大额';
+  if(status==='开放申购') return '不限';
+  if(status==='暂停申购') return '暂停';
+  return status || '-';
 }
 const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
 function fmtGf(i){
@@ -361,29 +371,30 @@ async function showDetail(code, tr){
   const gfLabel = (SOURCE_NAME[gfKey]||gfKey||'') + '（直销）';
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
-     <td>${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? x.daily_limit_yuan+'元':'-'))}</td>
+     <td class="limit-val">${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? fmtYuan(x.daily_limit_yuan):'-'))}</td>
      <td class="muted">${fmtTime(x.collected_at)}</td></tr>`
-     : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">无数据</td></tr>`;
+     : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">暂无数据</td></tr>`;
   const srcName = (s)=> SOURCE_NAME[s] || s || '';
   const hist = (r.history||[]).map(h =>
-    `<tr><td class="${h.source==='eastmoney'?'src-em':'src-gf'}">${h.source==='eastmoney'?'代销':('官网·'+srcName(h.source))}</td>
+    `<tr><td class="${h.source==='eastmoney'?'src-em':'src-gf'}">${h.source==='eastmoney'?'代销':('直销·'+srcName(h.source))}</td>
      <td>${statusTag(h.subscribe_status)}</td>
-     <td>${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? h.daily_limit_yuan+'元':'-'))}</td>
+     <td class="limit-val">${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? fmtYuan(h.daily_limit_yuan):'-'))}</td>
      <td class="muted">${fmtTime(h.collected_at)}</td>
      <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
-  const vCls = r.verdict==='一致'?'tag-open':(r.verdict.includes('补全')?'tag-limit':(r.verdict==='无数据'?'tag-nodata':'tag-pause'));
+  const vCls = r.verdict==='一致'?'tag-open':(r.verdict.includes('补全')?'tag-limit':(r.verdict==='无数据'||r.verdict==='仅单源'?'tag-nodata':'tag-pause'));
   const row = document.createElement('tr');
   row.className = 'history-row';
-  row.innerHTML = `<td colspan="8"><div class="history">
+  const cols = tr.children.length;
+  row.innerHTML = `<td colspan="${cols}"><div class="history">
     <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
-    <span class="tag ${vCls}" style="margin-left:8px">校验: ${r.verdict}</span>
+    <span class="tag ${vCls}" style="margin-left:8px">多源校验 · ${r.verdict}</span>
     <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas></div>
     <table style="margin-top:8px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
     <tbody>${srcRow('天天基金（代销）','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
     <div class="muted" style="margin:8px 0 2px">历史记录</div>
-    <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
-    <tbody>${hist||'<tr><td colspan=5 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
+    <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th>异常</th></tr></thead>
+    <tbody>${hist||'<tr><td colspan=5 class="muted">暂无历史记录</td></tr>'}</tbody></table></div></td>`;
   tr.parentNode.insertBefore(row, tr.nextSibling);
   renderDetailChart(r.history||[]);
 }
@@ -413,7 +424,7 @@ function renderDetailChart(history){
       responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{labels:{color:C.text,font:{size:11},boxWidth:14}},
         tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
-          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':(c.parsed.y+'元')}`}} },
+          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`}} },
       scales:{
         y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
            ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
@@ -451,7 +462,7 @@ async function loadTrends(){
       responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{display:true,position:'bottom',labels:{color:C.text,font:{size:10},boxWidth:12}},
         tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
-          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':(c.parsed.y+'元')}`}} },
+          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`}} },
       scales:{
         y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
            ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
@@ -465,10 +476,10 @@ async function loadTrends(){
 
 async function loadStats(){
   const r = await (await fetch('/api/stats')).json();
-  const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b>${d.c}`).join(' · ');
-  const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b>${d.c}`).join(' · ');
+  const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b> ${d.c}`).join(' · ');
+  const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
   document.getElementById('stats').innerHTML = `
-    <div class="stat"><div class="label">QDII 份额数</div><div class="value">${r.total_qdii}</div></div>
+    <div class="stat"><div class="label">QDII 基金数</div><div class="value">${r.total_qdii}</div></div>
     <div class="stat"><div class="label">最新采集</div><div class="value sm">${fmtTime(r.latest_collect)}</div></div>
     <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
     <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div></div>`;
@@ -486,13 +497,13 @@ async function loadDashboard(){
       <td class="limit-val">${fmtLimit(i)}</td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
   document.getElementById('changes-tbody').innerHTML =
-    (r.recent_changes||[]).map(i => `<tr><td>${esc(i.name)}</td>
+    (r.recent_changes||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
-      <td>${changeTag(i.change_type)}<span class="muted">${i.prev_status||'-'}(${i.prev_limit??'-'})</span>
-          <span class="arrow">→</span> ${statusTag(i.cur_status)} ${i.cur_limit??'-'}</td>
+      <td>${changeTag(i.change_type)}<span class="muted">${i.prev_status||'-'} ${fmtChangeLimit(i.prev_status,i.prev_limit)}</span>
+          <span class="arrow">→</span> ${statusTag(i.cur_status)} <span class="limit-val">${fmtChangeLimit(i.cur_status,i.cur_limit)}</span></td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
   document.getElementById('anomaly-tbody').innerHTML =
-    (r.anomalies||[]).map(i => `<tr><td>${esc(i.name)}</td>
+    (r.anomalies||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td>${fmtLimit(i)}</td>
