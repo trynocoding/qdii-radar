@@ -268,7 +268,7 @@
     </select>
     <button class="btn" onclick="search()">搜索</button>
   </div>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>单日限额</th><th>官网限额</th><th>采集时间</th></tr></thead>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>直销限额</th><th>采集时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
 </div>
 
@@ -283,33 +283,33 @@ function clsTag(c){
   if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
   return `<span class="cls cls-other">-</span>`;
 }
+function fmtYuan(v){ return v==null? '' : (v>=10000? (v/10000)+'万元' : v+'元'); }
 function fmtLimit(i){
   if(!i) return '-';
   const s = i.subscribe_status;
-  if(s==='开放申购') return '开放申购';
-  if(s==='暂停申购') return '暂停';
-  if(s==='无数据' || !s) return '-';
-  if(s==='限大额') return i.daily_limit_raw || (i.daily_limit_yuan? i.daily_limit_yuan+'元':'限大额');
-  return s;
+  if(s==='限大额') return i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (i.daily_limit_raw || '限大额');
+  if(s==='开放申购') return '<span class="muted">不限</span>';
+  return '<span class="muted">-</span>';
 }
 const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
 function fmtGf(i){
   if(!i || !i.gf_status) return '<span class="muted">-</span>';
   const s = i.gf_status;
   const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
+  const title = src ? src + '官网直销' : '官网直销';
+  if(s==='无数据') return `<span class="muted" title="${title} · 未覆盖">-</span>`;
   let txt;
-  if(s==='开放申购') txt = '开放';
-  else if(s==='无数据') txt = '无';
-  else if(s==='限大额') txt = i.gf_limit_raw || (i.gf_limit!=null? i.gf_limit+'元':'限大额');
-  else txt = s;
-  const srcTag = src? `<span class="src-gf">${src}</span> ` : '';
-  if(i.subscribe_status==='限大额' && i.daily_limit_yuan==null && i.gf_limit!=null)
-    return `${srcTag}<span class="gf-fill" title="官网补全(代销解析失败)">📌${txt}</span>`;
-  if(i.subscribe_status==='限大额' && i.daily_limit_yuan!=null && i.gf_limit!=null && i.gf_limit>i.daily_limit_yuan)
-    return `${srcTag}<span class="gf-fill" title="官网额度更高">▲${txt}</span>`;
-  if(i.subscribe_status && s && (i.subscribe_status!==s || i.daily_limit_yuan!==i.gf_limit))
-    return `${srcTag}<span class="gf-diff" title="官网与代销不一致">⚠${txt}</span>`;
-  return `${srcTag}${txt}`;
+  if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (i.gf_limit_raw || '限大额');
+  else if(s==='开放申购') txt = '不限';
+  else txt = '-';
+  const emS = i.subscribe_status, emV = i.daily_limit_yuan;
+  let cls = '', desc = '';
+  if(s==='限大额' && emS==='限大额' && emV==null && i.gf_limit!=null){ cls='gf-fill'; desc='官网补全(代销解析失败)'; }
+  else if(s==='限大额' && emS==='限大额' && emV!=null && i.gf_limit!=null && i.gf_limit>emV){ cls='gf-fill'; desc='官网额度更高'; }
+  else if(emS && (emS!==s || (emV!=null && i.gf_limit!=null && emV!==i.gf_limit))){ cls='gf-diff'; desc='与代销不一致'; }
+  if(cls) return `<span class="${cls}" title="${title} · ${desc}">${txt}</span>`;
+  if(s==='限大额') return `<span title="${title}">${txt}</span>`;
+  return `<span class="muted" title="${title}">${txt}</span>`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
@@ -501,8 +501,8 @@ async function loadDashboard(){
     (r.cross_check||[]).map(i => {
       let note = '';
       const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
-      if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null) note='<span class="gf-fill">📌 官网补全</span>';
-      else if(i.em_status==='限大额' && i.em_limit!=null && i.gf_limit!=null && i.gf_limit>i.em_limit) note='<span class="gf-fill">▲ 官网额度更高</span>';
+      if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null) note='<span class="gf-fill">官网补全</span>';
+      else if(i.em_status==='限大额' && i.em_limit!=null && i.gf_limit!=null && i.gf_limit>i.em_limit) note='<span class="gf-fill">官网额度更高</span>';
       else if(i.gf_status==='无数据') note='<span class="muted">官网未覆盖</span>';
       else note='<span class="gf-diff">数值/状态差异</span>';
       const emTxt = i.em_limit!=null ? (i.em_limit===0?'':i.em_limit+'元') : '';
@@ -531,7 +531,7 @@ async function search(){
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
-      <td>${fmtGf(i)}</td>
+      <td class="limit-val">${fmtGf(i)}</td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">暂无结果</td></tr>';
 }
 
