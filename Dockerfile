@@ -27,7 +27,12 @@ COPY collectors/ ./collectors/
 COPY templates/ ./templates/
 
 # data 目录由 compose 挂载卷持久化，此处仅占位
-RUN mkdir -p data
+RUN mkdir -p data \
+    && useradd --system --uid 1000 --no-create-home --shell /usr/sbin/nologin qdii \
+    && chown -R qdii:qdii /app
+
+# 以非 root 身份运行: 即便应用层被攻破, 容器内也无 root 权限
+USER qdii
 
 EXPOSE 8000
 

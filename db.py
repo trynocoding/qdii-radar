@@ -61,6 +61,8 @@ def _migrate(conn):
 def init_db():
     """初始化数据库(幂等)"""
     with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(SCHEMA)
         _migrate(conn)
 
@@ -73,6 +75,10 @@ def get_conn():
     global _initialized
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # WAL: 读不阻塞写、写不阻塞读(仅写-写互斥), 改善 web 读 + scheduler 写 并发。
+    # synchronous=NORMAL: WAL 下足够安全且更快(默认 FULL 每次写 fsync)。
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     if not _initialized:
         conn.executescript(SCHEMA)
         _migrate(conn)

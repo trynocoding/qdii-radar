@@ -1,0 +1,12 @@
+# QDII 额度雷达 - Caddy 反向代理 (Docker)
+#
+# 用法:
+#   1. 设置域名: export QDII_DOMAIN=qdii.example.com
+#      (该域名 A 记录需指向本机; Caddy 据此自动签发并续期 Let's Encrypt 证书)
+#   2. docker compose up -d --build
+#
+# 未设 QDII_DOMAIN 时默认 localhost, Caddy 用内部 CA 自签(浏览器告警, 仅本地验证)。
+{$QDII_DOMAIN} {
+	encode gzip
+	reverse_proxy web:8000
+}

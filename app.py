@@ -1,10 +1,15 @@
 """查询服务：FastAPI + Web 页面"""
+import logging
 import os
+import re
+import secrets
 import sys
+import time
+from collections import defaultdict
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from db import get_conn
@@ -13,8 +18,65 @@ from config import (
     SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS, TREND_TOP,
 )
 
-app = FastAPI(title="QDII 额度雷达")
+# 生产默认关闭交互式文档(/docs /redoc /openapi.json),避免接口结构向公网泄露;
+# 本地开发需 Swagger 时: QDII_DOCS=1 python app.py
+_docs_enabled = os.getenv("QDII_DOCS", "0") == "1"
+app = FastAPI(
+    title="QDII 额度雷达",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
+)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+log = logging.getLogger(__name__)
+
+# ---- 接口限流: 按 IP 滑动窗口(单进程内存, 适合单 uvicorn 进程) ----
+# 防止公网脚本刷 /api/* 重查询拖垮 SQLite。生产经 Caddy 反代, X-Forwarded-For
+# 可信(8000 仅本机回环, 外部无法直连伪造 XFF); 本地直连则按连接 IP 计。
+RATE_LIMIT = 60   # 每窗口最大请求数
+RATE_WINDOW = 60  # 窗口(秒)
+_hits: dict[str, list[float]] = defaultdict(list)
+_last_cleanup = 0.0
+
+
+def _client_ip(request):
+    """取客户端真实 IP: 优先 X-Forwarded-For 首段(反代场景), 否则连接 IP"""
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+@app.middleware("http")
+async def rate_limit(request, call_next):
+    global _last_cleanup
+    if request.url.path.startswith("/api/"):
+        ip = _client_ip(request)
+        now = time.time()
+        # 周期性全局清理过期条目, 防 _hits 无限增长
+        if now - _last_cleanup > 300:
+            _last_cleanup = now
+            for k in list(_hits):
+                _hits[k][:] = [t for t in _hits[k] if now - t < RATE_WINDOW]
+                if not _hits[k]:
+                    del _hits[k]
+        w = _hits[ip]
+        w[:] = [t for t in w if now - t < RATE_WINDOW]
+        if len(w) >= RATE_LIMIT:
+            return JSONResponse(
+                {"error": "请求过于频繁, 请稍后再试"},
+                status_code=429,
+                headers={"Retry-After": str(RATE_WINDOW)})
+        w.append(now)
+    return await call_next(request)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception(request, exc):
+    """兜底未处理异常: 堆栈记入日志, 对客户端只返回通用 500, 不泄露 SQL/路径等细节"""
+    log.exception("未处理异常 %s %s", request.method, request.url.path)
+    return JSONResponse({"error": "服务器内部错误"}, status_code=500)
+
 
 # 仅查询人民币、非后端份额(用户只要人民币能直接购买的)
 _RMB_FILTER = "f.currency='人民币' AND f.name NOT LIKE '%后端%'"
@@ -53,10 +115,32 @@ _LIMIT_DESC_KEY = (
 )
 
 
+def _csp(nonce):
+    """Content-Security-Policy: 仅允许同源 + chart.js CDN + 带 nonce 的内联脚本。
+    style-src 放开 unsafe-inline(页面大量内联样式/ style 属性); 其余收紧。
+    作为 XSS 的第三道兜底: 即便转义漏一处, 注入的脚本无 nonce 也无法执行。"""
+    return (
+        "default-src 'self'; "
+        f"script-src 'self' https://cdn.jsdelivr.net 'nonce-{nonce}'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "font-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'"
+    )
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     with open(os.path.join(BASE_DIR, "templates", "index.html"), encoding="utf-8") as f:
-        return f.read()
+        html = f.read()
+    # 每次请求生成随机 nonce 注入所有内联 <script>; CSP 仅放行带 nonce 的内联脚本,
+    # 攻击者无法预测 nonce, 故注入的内联脚本被浏览器拒绝执行。
+    nonce = secrets.token_urlsafe(16)
+    html = re.sub(r"<script\b", f'<script nonce="{nonce}"', html)
+    return HTMLResponse(html, headers={"Content-Security-Policy": _csp(nonce)})
 
 
 def _latest_join(source, alias="q"):
@@ -170,7 +254,7 @@ def list_qdii(q: str = Query(default=""),
 
 
 @app.get("/api/quota/{code}")
-def fund_detail(code: str):
+def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金最新额度 + 历史变化(最近50条)"""
     with get_conn() as conn:
         fund = conn.execute("SELECT * FROM funds WHERE code=?", (code,)).fetchone()
@@ -186,7 +270,7 @@ def fund_detail(code: str):
 
 
 @app.get("/api/compare/{code}")
-def compare_sources(code: str):
+def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金 官网直销 vs 代销 限额对比 + 各源历史。
 
     用于多源校验：官网与代销执行同一限购公告，数值通常一致；
@@ -408,4 +492,7 @@ def stats():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # 监听地址可配: 容器内须 0.0.0.0 供反代容器访问;
+    # 裸机部署经 Caddy 反代时应设 QDII_HOST=127.0.0.1, 仅本机可达, 不直接暴露公网
+    host = os.getenv("QDII_HOST", "0.0.0.0")
+    uvicorn.run(app, host=host, port=8000)

@@ -1,5 +1,6 @@
 # QDII Radar - 定时采集调度器 (APScheduler)
 # 交易时段(北京时间 周一至周五)每小时采集各家额度，见 scheduler.py
+# 以专用低权限用户 qdii 运行; 需出站访问基金网站 + 写 data 目录。
 [Unit]
 Description=QDII Radar - 定时采集调度器 (APScheduler)
 After=network-online.target
@@ -7,12 +8,31 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
+User=qdii
+Group=qdii
 WorkingDirectory=/opt/qdii-radar
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/opt/qdii-radar/.venv/bin/python scheduler.py serve
 Restart=on-failure
 RestartSec=5s
+# ---- 服务硬化: 剥离特权、收窄内核面 ----
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+CapabilityBoundingSet=
+# 采集器需出站访问基金网站 + 写 data 目录(快照)
+ReadWritePaths=/opt/qdii-radar/data
 
 [Install]
 WantedBy=multi-user.target

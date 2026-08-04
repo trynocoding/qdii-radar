@@ -1,0 +1,11 @@
+# QDII 额度雷达 - Caddy 反向代理 (systemd 裸机部署)
+#
+# 用法:
+#   1. 安装 caddy (install.sh 会输出对应发行版的安装命令; 或见 https://caddyserver.com/docs/install)
+#   2. 把下面 qdii.example.com 改为指向本机的域名
+#   3. sudo cp Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#   Caddy 会自动签发并续期 Let's Encrypt 证书, 终止 TLS 后反代到本机 127.0.0.1:8000。
+qdii.example.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:8000
+}

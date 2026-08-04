@@ -7,6 +7,8 @@ __pycache__/
 # 运行时数据(数据库与日志，不纳入版本控制)
 data/*.db
 data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 *.log
 
 # 编辑器/IDE/工具本地目录

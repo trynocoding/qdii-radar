@@ -60,6 +60,9 @@ def upsert_funds(arr):
         if len(x) < 5:
             continue
         code, pinyin, name, ftype, pinyin_full = x[0], x[1], x[2], x[3], x[4]
+        # 校验基金代码格式(6 位数字), 挡掉源站异常或被污染的脏数据进入库
+        if not (isinstance(code, str) and re.fullmatch(r"\d{6}", code)):
+            continue
         # fundcode_search.js 把海外指数基金(如纳指100、标普500)归为"指数型-海外股票"，
         # type 不含 QDII 字样，需综合 type 与 name 判定，避免漏标
         is_qdii = 1 if (

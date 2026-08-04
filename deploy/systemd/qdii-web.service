@@ -1,4 +1,5 @@
 # QDII Radar - Web 查询服务 (FastAPI)
+# 以专用低权限用户 qdii 运行; 仅监听本机回环, 公网由前置 Caddy 终止 TLS 后反代。
 [Unit]
 Description=QDII Radar - Web 服务 (FastAPI)
 After=network-online.target
@@ -6,12 +7,34 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
+User=qdii
+Group=qdii
 WorkingDirectory=/opt/qdii-radar
 Environment=PYTHONUNBUFFERED=1
+Environment=QDII_DOCS=0
+# 仅监听本机回环, 不直接暴露公网; 公网入口统一走前置 Caddy 反代
+Environment=QDII_HOST=127.0.0.1
 ExecStart=/opt/qdii-radar/.venv/bin/python app.py
 Restart=on-failure
 RestartSec=5s
+# ---- 服务硬化: 剥离特权、收窄内核面 ----
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+CapabilityBoundingSet=
+# 仅需写 data 目录(数据库); 其余文件系统只读
+ReadWritePaths=/opt/qdii-radar/data
 
 [Install]
 WantedBy=multi-user.target

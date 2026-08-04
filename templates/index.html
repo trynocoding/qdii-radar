@@ -298,7 +298,9 @@
 
 <button id="back-top" title="回到顶部" aria-label="回到顶部">↑</button>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"
+        integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"
+        crossorigin="anonymous"></script>
 <script>
 const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','无数据':'tag-nodata'};
 function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${s||'-'}</span>`; }
@@ -315,7 +317,7 @@ function fmtYuan(v){
 function fmtLimit(i){
   if(!i) return '-';
   const s = i.subscribe_status;
-  if(s==='限大额') return i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (i.daily_limit_raw || '限大额');
+  if(s==='限大额') return i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '限大额');
   if(s==='开放申购') return '<span class="muted">不限</span>';
   return '<span class="muted">-</span>';
 }
@@ -354,7 +356,7 @@ function changeTag(ct){
   return ` <span class="tag ${CHANGE_CLASS[ct.replace('+异常','')]||'tag-nodata'}">${ct}</span>`;
 }
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
-function esc(s){ return (s||'').replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+function esc(s){ return (s||'').replace(/[<>&"']/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c])); }
 /* 趋势图 tooltip: 区分暂停/不限/无数据事件(对数轴下这些点用哨兵 y, 需还原真实状态) */
 function trendTooltipLabel(c){
   const rs=c.dataset._rawStatus&&c.dataset._rawStatus[c.dataIndex];
@@ -394,7 +396,7 @@ async function showDetail(code, tr){
   if (exist) exist.remove();
   if (expandedCode === code){ expandedCode = null; return; }
   expandedCode = code;
-  const r = await (await fetch(`/api/compare/${code}`)).json();
+  const r = await (await fetch('/api/compare/'+encodeURIComponent(code))).json();
   if (r.error){ alert(r.error); expandedCode=null; return; }
   lastDetailHistory = r.history || [];
   const latest = r.latest||{};
@@ -583,22 +585,22 @@ async function loadDashboard(){
   setLoad('top-tbody',6); setLoad('changes-tbody',4); setLoad('anomaly-tbody',5); setLoad('cross-tbody',6);
   try{
   const r = await (await fetch('/api/dashboard')).json();
-  const a11y = (i)=> `tabindex="0" data-code="${i.code}" aria-label="${esc(i.code+' '+i.name)} 详情"`;
+  const a11y = (i)=> `tabindex="0" data-code="${esc(i.code)}" aria-label="${esc(i.code+' '+i.name)} 详情"`;
   document.getElementById('top-tbody').innerHTML =
-    (r.top_buyable||[]).map(i => `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)">
+    (r.top_buyable||[]).map(i => `<tr class="data-row" ${a11y(i)}>
       <td class="code">${i.code}</td><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
       <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
   document.getElementById('changes-tbody').innerHTML =
-    (r.recent_changes||[]).map(i => `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
+    (r.recent_changes||[]).map(i => `<tr class="data-row" ${a11y(i)}><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${changeTag(i.change_type)}<span class="muted">${i.prev_status||'-'} ${fmtChangeLimit(i.prev_status,i.prev_limit)}</span>
           <span class="arrow">→</span> ${statusTag(i.cur_status)} <span class="limit-val">${fmtChangeLimit(i.cur_status,i.cur_limit)}</span></td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
   document.getElementById('anomaly-tbody').innerHTML =
-    (r.anomalies||[]).map(i => `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
+    (r.anomalies||[]).map(i => `<tr class="data-row" ${a11y(i)}><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td>${fmtLimit(i)}</td>
@@ -621,7 +623,7 @@ async function loadDashboard(){
         ? `${statusTag(i.gf_status)} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>`
         : '<span class="muted">-</span>';
       const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
-      return `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)">
+      return `<tr class="data-row" ${a11y(i)}>
         <td class="code">${i.code}</td><td>${esc(i.name)}</td>
         <td>${clsTag(i.share_class)}</td>
         <td>${emCell}</td>
@@ -649,7 +651,7 @@ async function search(){
     expandedCode = null;
     const items = r.items||[];
     tbody.innerHTML =
-      items.map(i => `<tr class="data-row" tabindex="0" data-code="${i.code}" aria-label="${esc(i.code+' '+i.name)} 详情" onclick="showDetail('${i.code}',this)">
+      items.map(i => `<tr class="data-row" tabindex="0" data-code="${esc(i.code)}" aria-label="${esc(i.code+' '+i.name)} 详情">
         <td class="code">${i.code}</td>
         <td>${esc(i.name)}${anomalyMark(i)}</td>
         <td class="type">${esc(i.type||'')}</td>
@@ -670,6 +672,11 @@ async function search(){
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
+/* 点击行展开详情: 事件委托读 data-code, 避免内联 onclick 把 code 拼进 JS 字符串 */
+document.addEventListener('click', e=>{
+  const tr = e.target.closest && e.target.closest('tr.data-row');
+  if(tr && tr.dataset.code){ showDetail(tr.dataset.code, tr); }
+});
 /* 键盘可访问: data-row 聚焦后 Enter/Space 展开详情(原仅 onclick, 键盘不可达) */
 document.addEventListener('keydown', e=>{
   if((e.key==='Enter'||e.key===' ') && e.target.matches && e.target.matches('tr.data-row')){

@@ -1,19 +1,67 @@
 # QDII 额度雷达 - 容器编排
-# 两个服务共享同一镜像、同一 data 卷（SQLite 文件锁在 bind mount 上同主机有效：
-# web 只读查询，scheduler 写入快照，互不冲突）
+# Caddy 终止 TLS(自动 Let's Encrypt) -> 反代 web; web/scheduler 以非 root 运行,
+# 只读根文件系统 + 资源限制; web 带 healthcheck, caddy 待 web 健康后启动。
+# 公网入口仅 Caddy 80/443; web 8000 不映射公网。
+# 首次: export QDII_DOMAIN=qdii.example.com && sudo chown -R 1000:1000 ./data
+
 services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: qdii-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"    # HTTP -> HTTPS 跳转; 亦用于 ACME http-01 校验
+      - "443:443"  # HTTPS
+    environment:
+      - QDII_DOMAIN=${QDII_DOMAIN:-localhost}
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data       # ACME 证书与状态, 持久化以免每次重启重新签发
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.5"
+
   web:
     build: .
     image: qdii-radar:latest
     container_name: qdii-web
-    ports:
-      - "8000:8000"
+    # 仅集群内部可达, 不映射到宿主机公网; 公网统一经 caddy 入站
+    expose:
+      - "8000"
     volumes:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
+      - QDII_DOCS=0
     restart: unless-stopped
+    # ---- 容器硬化: 非 root + 最小权限 + 只读根文件系统 ----
+    user: "1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/',timeout=5).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "1.0"
 
   scheduler:
     build: .
@@ -26,3 +74,20 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
     restart: unless-stopped
+    user: "1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "1.0"
+
+volumes:
+  caddy_data:
+  caddy_config:
