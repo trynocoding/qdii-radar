@@ -37,6 +37,21 @@ _STATUS_ORDER = """
         ELSE 4 END
 """
 
+# 限额排序键: 不限(开放申购)=∞最高, 暂停=0最低, 限大额按金额, 无数据垫底。
+# 修复 NULL/0 与正数混排时 SQLite 把 NULL 当最小值 -> "不限"被排到"低到高"最前的问题。
+_LIMIT_ASC_KEY = (
+    "CASE WHEN q.subscribe_status='暂停申购' THEN 0 "
+    "WHEN q.daily_limit_yuan > 0 THEN 1 "
+    "WHEN q.subscribe_status='开放申购' THEN 2 ELSE 3 END, "
+    "q.daily_limit_yuan ASC"
+)
+_LIMIT_DESC_KEY = (
+    "CASE WHEN q.subscribe_status='开放申购' THEN 0 "
+    "WHEN q.daily_limit_yuan > 0 THEN 1 "
+    "WHEN q.subscribe_status='暂停申购' THEN 2 ELSE 3 END, "
+    "q.daily_limit_yuan DESC"
+)
+
 
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -138,8 +153,8 @@ def list_qdii(q: str = Query(default=""),
 
     order = {
         "buyable": f"{_STATUS_ORDER}, q.daily_limit_yuan DESC",
-        "limit_desc": "q.daily_limit_yuan DESC",
-        "limit_asc": "q.daily_limit_yuan ASC",
+        "limit_desc": _LIMIT_DESC_KEY,
+        "limit_asc": _LIMIT_ASC_KEY,
         "code_asc": "f.code ASC",
         "name_asc": "f.name ASC",
         "recent": "q.collected_at DESC",
