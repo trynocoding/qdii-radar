@@ -634,12 +634,12 @@ async function loadDashboard(){
   }
 }
 
-async function search(full){
+async function search(){
   const q = document.getElementById('q').value.trim();
   const sc = document.getElementById('share_class').value;
   const status = document.getElementById('status').value;
   const sort = document.getElementById('sort').value;
-  const limit = full? 1000 : 400;
+  const limit = 1000;
   const meta = document.getElementById('list-meta');
   const tbody = document.getElementById('list-tbody');
   if(meta) meta.innerHTML = '<span class="muted">加载中…</span>';
@@ -658,17 +658,10 @@ async function search(full){
         <td class="limit-val">${fmtLimit(i)}</td>
         <td class="limit-val">${fmtGf(i)}</td>
         <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
-    // 显示"已显示 X / 共 Y",截断时提供"显示全部"
+    // 总数(独立 COUNT, 不含 limit); 本地 QDII 量级 <1000, 首屏即全量, 无需分页/展开
     const total = r.total_count!=null? r.total_count : items.length;
-    const shown = items.length;
     if(meta){
-      if(total > shown){
-        meta.innerHTML = `共 <b>${total}</b> 条 · 已显示 <b>${shown}</b> 条 <button class="btn" style="padding:4px 12px;font-size:12px;margin-left:8px" onclick="search(true)">显示全部 ${total} 条</button>`;
-      } else if(total > 0){
-        meta.innerHTML = `共 <b>${total}</b> 条`;
-      } else {
-        meta.innerHTML = '';
-      }
+      meta.innerHTML = total>0 ? `共 <b>${total}</b> 条` : '';
     }
   }catch(e){
     if(meta) meta.innerHTML = '<span style="color:var(--red)">加载失败,请稍后重试</span>';

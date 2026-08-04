@@ -106,7 +106,7 @@ def list_qdii(q: str = Query(default=""),
               status: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
-              limit: int = Query(default=400, ge=1, le=1000)):
+              limit: int = Query(default=1000, ge=1, le=1000)):
     """QDII 基金列表(仅人民币非后端份额) + 最新额度(代销 + 官网直销校验源)。
 
     返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
