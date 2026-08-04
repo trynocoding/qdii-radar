@@ -137,7 +137,7 @@ def start_scheduler():
 
 def run_once_quota(limit=None):
     codes = get_qdii_codes()
-    if limit:
+    if limit is not None:
         codes = codes[:limit]
     s, f = _run_task("quota", len(codes), lambda: collect_quota(codes), "限额采集")
     print(f"限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
@@ -146,7 +146,7 @@ def run_once_quota(limit=None):
 
 def run_once_quota_gf(limit=None):
     codes = get_gf_codes()
-    if limit:
+    if limit is not None:
         codes = codes[:limit]
     s, f = _run_task("quota_gf", len(codes), lambda: collect_gf(codes), "广发限额采集")
     print(f"广发限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
