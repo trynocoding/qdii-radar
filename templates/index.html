@@ -58,6 +58,12 @@
 <div class="stats" id="stats"></div>
 
 <div class="panel">
+  <h2>📈 近期限额趋势（近7天有变化的基金 · 对数轴）</h2>
+  <div style="height:280px"><canvas id="trendChart"></canvas></div>
+  <div class="muted" id="trend-empty" style="display:none;padding:20px 0;text-align:center">暂无变化数据（需多次采集积累历史；暂停=0 与开放=无限额 不绘点）</div>
+</div>
+
+<div class="panel">
   <h2>🔥 可买额度 TOP（开放申购 / 高额度优先）</h2>
   <table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
   <tbody id="top-tbody"></tbody></table>
@@ -115,6 +121,7 @@
   <tbody id="list-tbody"></tbody></table>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <script>
 const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','无数据':'tag-nodata'};
 function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${s||'-'}</span>`; }
@@ -153,6 +160,12 @@ function fmtGf(i){
   return `${srcTag}${txt}`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
+function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
+const CHANGE_CLASS = {'暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
+function changeTag(ct){
+  if(!ct) return '';
+  return ` <span class="tag ${CHANGE_CLASS[ct.replace('+异常','')]||'tag-nodata'}">${ct}</span>`;
+}
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
 function esc(s){ return (s||'').replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
 
@@ -187,12 +200,85 @@ async function showDetail(code, tr){
     <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
     <span class="tag ${vCls}" style="margin-left:8px">校验: ${r.verdict}</span>
+    <div style="height:220px;margin-top:8px"><canvas id="detailChart"></canvas></div>
     <table style="margin-top:6px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
     <tbody>${srcRow('代销(天天基金)','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
     <div class="muted" style="margin:6px 0 2px">历史记录(双源混合, 按时间倒序)</div>
     <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
     <tbody>${hist||'<tr><td colspan=5 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
   tr.parentNode.insertBefore(row, tr.nextSibling);
+  renderDetailChart(r.history||[]);
+}
+
+const TREND_COLORS = ['#1a73e8','#137333','#b06000','#c5221f','#7b1fa2','#00838f','#e91e63','#5d4037'];
+let detailChart = null, trendChart = null;
+
+function renderDetailChart(history){
+  if(detailChart){ detailChart.destroy(); detailChart=null; }
+  const ctx = document.getElementById('detailChart');
+  if(!ctx || !history || !history.length) return;
+  // 按时间正序；统一时间轴(所有不重复时间点), 每源按时间点对齐(缺失/暂停/开放置 null)
+  const sorted = [...history].sort((a,b)=> a.collected_at<b.collected_at?-1:1);
+  const labels = [...new Set(sorted.map(h=>h.collected_at))].sort();
+  const em = sorted.filter(h=>h.source==='eastmoney');
+  const gf = sorted.filter(h=>h.source!=='eastmoney');
+  const mkDataset = (arr,label,color)=> arr.length ? {
+    label, data: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (!h||h.daily_limit_yuan===0||h.daily_limit_yuan==null)?null:h.daily_limit_yuan; }),
+    borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2,
+    pointRadius: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?6:3; }),
+    pointBackgroundColor: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?'#c5221f':color; }),
+  } : null;
+  const datasets = [mkDataset(em,'代销(天天基金)','#1a73e8'), mkDataset(gf,'官网直销','#137333')].filter(Boolean);
+  detailChart = new Chart(ctx, {
+    type:'line',
+    data:{ labels, datasets },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{labels:{font:{size:11},boxWidth:14}},
+        tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
+          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':(c.parsed.y+'元')}`}} },
+      scales:{
+        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',font:{size:11}},
+           ticks:{callback:(v)=>v>=10000?(v/10000)+'万':v, font:{size:10}}},
+        x:{ticks:{font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}}}
+      }
+    }
+  });
+}
+
+async function loadTrends(){
+  const r = await (await fetch('/api/trends')).json();
+  const items = r.items||[];
+  const ctx = document.getElementById('trendChart');
+  const empty = document.getElementById('trend-empty');
+  if(!items.length){ if(empty) empty.style.display='block'; if(ctx) ctx.style.display='none'; return; }
+  if(empty) empty.style.display='none';
+  if(ctx) ctx.style.display='block';
+  const labels = [...new Set(items.flatMap(it=>it.points.map(p=>p.t)))].sort();
+  const datasets = items.map((it,idx)=>{
+    const color = TREND_COLORS[idx%TREND_COLORS.length];
+    return {
+      label: `${it.code} ${it.name.slice(0,10)}`,
+      data: labels.map(t=>{ const p=it.points.find(x=>x.t===t); return (!p||p.limit===0||p.limit==null)?null:p.limit; }),
+      borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, pointRadius:3,
+    };
+  });
+  if(trendChart){ trendChart.destroy(); trendChart=null; }
+  trendChart = new Chart(ctx, {
+    type:'line',
+    data:{labels, datasets},
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{display:true,position:'bottom',labels:{font:{size:10},boxWidth:12}},
+        tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
+          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':(c.parsed.y+'元')}`}} },
+      scales:{
+        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',font:{size:11}},
+           ticks:{callback:(v)=>v>=10000?(v/10000)+'万':v, font:{size:10}}},
+        x:{ticks:{font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}}}
+      }
+    }
+  });
 }
 
 async function loadStats(){
@@ -218,7 +304,7 @@ async function loadDashboard(){
   document.getElementById('changes-tbody').innerHTML =
     (r.recent_changes||[]).map(i => `<tr><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
-      <td><span class="muted">${i.prev_status||'-'}(${i.prev_limit??'-'})</span>
+      <td>${changeTag(i.change_type)}<span class="muted">${i.prev_status||'-'}(${i.prev_limit??'-'})</span>
           <span class="arrow">-></span> ${statusTag(i.cur_status)} ${i.cur_limit??'-'}</td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
   document.getElementById('anomaly-tbody').innerHTML =
@@ -266,7 +352,7 @@ async function search(){
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
-loadStats(); loadDashboard(); search();
+loadStats(); loadDashboard(); loadTrends(); search();
 </script>
 </body>
 </html>

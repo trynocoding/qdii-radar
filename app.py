@@ -1,13 +1,14 @@
 """查询服务：FastAPI + Web 页面"""
 import os
 import sys
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from db import get_conn
-from config import SOURCE_EASTMONEY
+from config import SOURCE_EASTMONEY, TREND_DAYS, TREND_TOP
 
 app = FastAPI(title="QDII 额度查询")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +53,26 @@ def _direct_join(alias="gf"):
         f"AND {alias}.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
         f"WHERE fund_code=f.code AND source!='eastmoney')"
     )
+
+
+def _change_type(cur_status, prev_status, is_anomaly=0):
+    """根据前后申购状态判定变化类型(用于近期变化看板分类着色)。
+
+    返回: 暂停 / 恢复 / 限额调整 / 状态切换 / 变化；is_anomaly 时追加"+异常"
+    """
+    if cur_status == "暂停申购" and prev_status != "暂停申购":
+        ct = "暂停"
+    elif prev_status == "暂停申购" and cur_status != "暂停申购":
+        ct = "恢复"
+    elif cur_status == prev_status == "限大额":
+        ct = "限额调整"
+    elif cur_status != prev_status:
+        ct = "状态切换"
+    else:
+        ct = "变化"
+    if is_anomaly:
+        ct += "+异常"
+    return ct
 
 
 @app.get("/api/qdii")
@@ -179,6 +200,7 @@ def dashboard():
             f"SELECT f.code, f.name, f.share_class, "
             "cur.subscribe_status AS cur_status, cur.daily_limit_yuan AS cur_limit, "
             "prev.subscribe_status AS prev_status, prev.daily_limit_yuan AS prev_limit, "
+            "cur.daily_limit_raw AS cur_limit_raw, cur.is_anomaly AS cur_anomaly, "
             "cur.collected_at "
             "FROM funds f "
             "JOIN quota_snapshots cur ON cur.fund_code=f.code AND cur.source=? "
@@ -217,12 +239,71 @@ def dashboard():
             f"ORDER BY f.code LIMIT 50",
             (SOURCE_EASTMONEY, SOURCE_EASTMONEY),
         ).fetchall()
+    recent_changes = []
+    for r in changes:
+        d = dict(r)
+        d["change_type"] = _change_type(
+            d.get("cur_status"), d.get("prev_status"), d.get("cur_anomaly"))
+        recent_changes.append(d)
     return {
         "top_buyable": [dict(r) for r in top],
-        "recent_changes": [dict(r) for r in changes],
+        "recent_changes": recent_changes,
         "anomalies": [dict(r) for r in anomaly],
         "cross_check": [dict(r) for r in cross],
     }
+
+
+@app.get("/api/trends")
+def trends():
+    """看板全局趋势：近 TREND_DAYS 天限额有变化的基金(Top TREND_TOP)的代销限额时间序列。
+
+    用于看板折线图：一眼看出近期哪些 QDII 限额在波动。仅取 eastmoney 源(全市场覆盖)。
+    "有变化" = 同基金相邻快照的 subscribe_status 或 daily_limit_yuan 不同(NULL-safe)。
+    """
+    cutoff = (datetime.now() - timedelta(days=TREND_DAYS)).isoformat(timespec="seconds")
+    with get_conn() as conn:
+        # 1) 近 TREND_DAYS 天有变化的基金 + 变化次数
+        changed = conn.execute(
+            "SELECT cur.fund_code AS code, COUNT(*) AS change_count "
+            "FROM quota_snapshots cur "
+            "JOIN quota_snapshots prev ON prev.fund_code=cur.fund_code AND prev.source=cur.source "
+            "  AND prev.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
+            "  WHERE fund_code=cur.fund_code AND source=cur.source AND collected_at<cur.collected_at) "
+            "WHERE cur.source=? AND cur.collected_at>=? "
+            "  AND (cur.subscribe_status IS NOT prev.subscribe_status "
+            "       OR cur.daily_limit_yuan IS NOT prev.daily_limit_yuan) "
+            "GROUP BY cur.fund_code ORDER BY change_count DESC LIMIT ?",
+            (SOURCE_EASTMONEY, cutoff, TREND_TOP),
+        ).fetchall()
+        if not changed:
+            return {"items": []}
+        codes = [r["code"] for r in changed]
+        # 2) 这些基金近 TREND_DAYS 天的代销快照时间序列
+        placeholders = ",".join("?" * len(codes))
+        rows = conn.execute(
+            f"SELECT s.fund_code AS code, f.name, f.share_class, "
+            f"s.collected_at, s.daily_limit_yuan, s.subscribe_status, s.is_anomaly "
+            f"FROM quota_snapshots s JOIN funds f ON f.code=s.fund_code "
+            f"WHERE s.source=? AND s.collected_at>=? AND s.fund_code IN ({placeholders}) "
+            f"ORDER BY s.fund_code, s.collected_at",
+            [SOURCE_EASTMONEY, cutoff] + codes,
+        ).fetchall()
+    by_code, meta = {}, {}
+    for r in rows:
+        c = r["code"]
+        meta[c] = {"code": c, "name": r["name"], "share_class": r["share_class"]}
+        by_code.setdefault(c, []).append({
+            "t": r["collected_at"], "limit": r["daily_limit_yuan"],
+            "status": r["subscribe_status"], "anomaly": r["is_anomaly"],
+        })
+    items = []
+    for r in changed:
+        c = r["code"]
+        m = meta.get(c, {"code": c, "name": c, "share_class": ""})
+        m["change_count"] = r["change_count"]
+        m["points"] = by_code.get(c, [])
+        items.append(m)
+    return {"items": items}
 
 
 @app.get("/api/stats")
