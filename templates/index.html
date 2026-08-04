@@ -268,6 +268,7 @@
     </select>
     <button class="btn" onclick="search()">搜索</button>
   </div>
+  <div id="list-meta" class="muted" style="margin:0 0 8px;min-height:16px;font-size:12px"></div>
   <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>直销限额</th><th>采集时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
 </div>
@@ -323,6 +324,7 @@ function fmtGf(i){
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
+function staleMark(i){ return (i && i.is_stale) ? ` <span style="color:var(--amber);font-size:10px;font-weight:600" title="本轮未成功采集,额度可能已变更">⚠过期</span>` : ''; }
 const CHANGE_CLASS = {'暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
 function changeTag(ct){
   if(!ct) return '';
@@ -478,9 +480,16 @@ async function loadStats(){
   const r = await (await fetch('/api/stats')).json();
   const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b> ${d.c}`).join(' · ');
   const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
+  // 各源时效:展示名 + 覆盖数 + 最近成功时间
+  const srcList = (r.sources||[]).map(s =>
+    `<div>${esc(s.display_name)} <b>${s.count}</b> · <span class="muted">${fmtTime(s.latest)}</span></div>`).join('');
+  // 主源(代销)若滞后于其他源,提示用户主列表数据非最新
+  const srcLatest = (r.sources||[]).map(s=>s.latest).filter(Boolean).sort().pop();
+  const lag = srcLatest && r.latest_collect && srcLatest > r.latest_collect;
+  const lagNote = lag ? `<div style="margin-bottom:4px;color:var(--amber)">主源(代销)较最新源滞后</div>` : '';
   document.getElementById('stats').innerHTML = `
     <div class="stat"><div class="label">QDII 基金数</div><div class="value">${r.total_qdii}</div></div>
-    <div class="stat"><div class="label">最新采集</div><div class="value sm">${fmtTime(r.latest_collect)}</div></div>
+    <div class="stat"><div class="label">数据时效 <span class="muted" style="font-weight:400;font-size:11px">主源·代销</span></div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="sub">${lagNote}${srcList||'-'}</div></div>
     <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
     <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div></div>`;
   const lu = document.getElementById('last-update');
@@ -495,7 +504,7 @@ async function loadDashboard(){
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
+      <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
   document.getElementById('changes-tbody').innerHTML =
     (r.recent_changes||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
@@ -535,15 +544,17 @@ async function loadDashboard(){
     }).join('') || '<tr><td colspan=6 class="muted">各渠道额度一致</td></tr>';
 }
 
-async function search(){
+async function search(full){
   const q = document.getElementById('q').value.trim();
   const sc = document.getElementById('share_class').value;
   const status = document.getElementById('status').value;
   const sort = document.getElementById('sort').value;
-  const r = await (await fetch(`/api/qdii?q=${encodeURIComponent(q)}&share_class=${sc}&status=${status}&sort=${sort}&limit=400`)).json();
+  const limit = full? 1000 : 400;
+  const r = await (await fetch(`/api/qdii?q=${encodeURIComponent(q)}&share_class=${sc}&status=${status}&sort=${sort}&limit=${limit}`)).json();
   expandedCode = null;
+  const items = r.items||[];
   document.getElementById('list-tbody').innerHTML =
-    (r.items||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)">
+    items.map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)">
       <td class="code">${i.code}</td>
       <td>${esc(i.name)}${anomalyMark(i)}</td>
       <td class="type">${esc(i.type||'')}</td>
@@ -551,7 +562,20 @@ async function search(){
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
       <td class="limit-val">${fmtGf(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">暂无结果</td></tr>';
+      <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">暂无结果</td></tr>';
+  // 显示"已显示 X / 共 Y",截断时提供"显示全部"
+  const total = r.total_count!=null? r.total_count : items.length;
+  const shown = items.length;
+  const meta = document.getElementById('list-meta');
+  if(meta){
+    if(total > shown){
+      meta.innerHTML = `共 <b>${total}</b> 条 · 已显示 <b>${shown}</b> 条 <button class="btn" style="padding:4px 12px;font-size:12px;margin-left:8px" onclick="search(true)">显示全部 ${total} 条</button>`;
+    } else if(total > 0){
+      meta.innerHTML = `共 <b>${total}</b> 条`;
+    } else {
+      meta.innerHTML = '';
+    }
+  }
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });

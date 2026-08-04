@@ -8,7 +8,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from db import get_conn
-from config import SOURCE_EASTMONEY, TREND_DAYS, TREND_TOP
+from config import SOURCE_EASTMONEY, SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS, TREND_TOP
 
 app = FastAPI(title="QDII 额度雷达")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -75,34 +75,54 @@ def _change_type(cur_status, prev_status, is_anomaly=0):
     return ct
 
 
+def _stale_cutoff(conn):
+    """主源本轮基准时间 − 过期阈值。早于此时间的快照视为本轮未成功采集(已过期)。
+
+    以主源 MAX(collected_at) 为基准而非当前时间:scheduler 仅交易时段每小时采一轮,
+    用当前时间会在收盘/夜间把全库误判为过期。返回 ISO 字符串(可直接与 collected_at 字典序比较);
+    主源无数据时返回 None(此时 CASE 中 < NULL 为假,is_stale 恒为 0)。
+    """
+    row = conn.execute(
+        "SELECT MAX(collected_at) FROM quota_snapshots WHERE source=?",
+        (SOURCE_EASTMONEY,)).fetchone()
+    if not row or not row[0]:
+        return None
+    return (datetime.fromisoformat(row[0]) - timedelta(minutes=STALE_THRESHOLD_MINUTES)).isoformat(timespec="seconds")
+
+
 @app.get("/api/qdii")
 def list_qdii(q: str = Query(default=""),
               status: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
-              limit: int = Query(default=400)):
-    """QDII 基金列表(仅人民币非后端份额) + 最新额度(代销 + 官网直销校验源)。"""
-    sql = (
-        "SELECT f.code, f.name, f.type, f.currency, f.share_class, "
+              limit: int = Query(default=400, ge=1, le=1000)):
+    """QDII 基金列表(仅人民币非后端份额) + 最新额度(代销 + 官网直销校验源)。
+
+    返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
+    """
+    select_cols = (
+        "f.code, f.name, f.type, f.currency, f.share_class, "
         "q.subscribe_status, q.daily_limit_yuan, q.daily_limit_raw, "
         "q.collected_at, q.is_anomaly, "
         "gf.source AS gf_source, gf.subscribe_status AS gf_status, "
-        "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw "
-        f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-        f"{_direct_join('gf')} "
-        f"WHERE f.is_qdii=1 AND {_RMB_FILTER}"
+        "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw, "
+        "CASE WHEN q.collected_at IS NULL THEN 0 WHEN q.collected_at < ? THEN 1 ELSE 0 END AS is_stale"
     )
+    # FROM + WHERE 主体,COUNT 与 SELECT 共用
+    base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"{_direct_join('gf')} "
+            f"WHERE f.is_qdii=1 AND {_RMB_FILTER}")
     params = [SOURCE_EASTMONEY, SOURCE_EASTMONEY]
     if q:
-        sql += " AND (f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
+        base += " AND (f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
         kw = f"%{q}%"
         params += [kw, kw, kw.upper(), kw.upper()]
     if status:
-        sql += " AND q.subscribe_status=?"
+        base += " AND q.subscribe_status=?"
         params.append(status)
     if share_class:
         sc = "-" if share_class == "无" else share_class
-        sql += " AND f.share_class=?"
+        base += " AND f.share_class=?"
         params.append(sc)
 
     order = {
@@ -113,12 +133,14 @@ def list_qdii(q: str = Query(default=""),
         "name_asc": "f.name ASC",
         "recent": "q.collected_at DESC",
     }.get(sort, f"{_STATUS_ORDER}, q.daily_limit_yuan DESC")
-    sql += f" ORDER BY {order} LIMIT ?"
-    params.append(limit)
 
     with get_conn() as conn:
-        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-    return {"total": len(rows), "items": rows}
+        cutoff = _stale_cutoff(conn)
+        total_count = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ?",
+            [cutoff] + params + [limit]).fetchall()]
+    return {"total": len(rows), "total_count": total_count, "items": rows}
 
 
 @app.get("/api/quota/{code}")
@@ -186,14 +208,16 @@ def compare_sources(code: str):
 def dashboard():
     """看板：可买额度 TOP + 近期变化 + 异常(均限人民币非后端份额)"""
     with get_conn() as conn:
+        cutoff = _stale_cutoff(conn)
         top = conn.execute(
             f"SELECT f.code, f.name, f.share_class, q.subscribe_status, "
-            f"q.daily_limit_yuan, q.daily_limit_raw, q.collected_at "
+            f"q.daily_limit_yuan, q.daily_limit_raw, q.collected_at, "
+            f"CASE WHEN q.collected_at IS NULL THEN 0 WHEN q.collected_at < ? THEN 1 ELSE 0 END AS is_stale "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"AND q.subscribe_status IN ('开放申购','限大额') "
             f"ORDER BY {_STATUS_ORDER}, q.daily_limit_yuan DESC LIMIT 20",
-            (SOURCE_EASTMONEY, SOURCE_EASTMONEY),
+            (cutoff, SOURCE_EASTMONEY, SOURCE_EASTMONEY),
         ).fetchall()
 
         changes = conn.execute(
@@ -311,8 +335,14 @@ def stats():
     with get_conn() as conn:
         total_qdii = conn.execute(
             f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}").fetchone()[0]
+        # 主源(代销)最近成功时间:反映主列表数据真实新鲜度,不再取全库跨源 MAX
         latest = conn.execute(
-            "SELECT MAX(collected_at) FROM quota_snapshots").fetchone()[0]
+            "SELECT MAX(collected_at) FROM quota_snapshots WHERE source=?",
+            (SOURCE_EASTMONEY,)).fetchone()[0]
+        # 各源覆盖数与最近成功时间(按时间降序),用于展示采集健康度
+        src_rows = conn.execute(
+            "SELECT source, COUNT(DISTINCT fund_code) AS count, MAX(collected_at) AS latest "
+            "FROM quota_snapshots GROUP BY source ORDER BY latest DESC").fetchall()
         dist = conn.execute(
             f"SELECT q.subscribe_status, COUNT(*) AS c "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
@@ -324,9 +354,13 @@ def stats():
             f"SELECT f.share_class, COUNT(*) AS c FROM funds f "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY f.share_class ORDER BY c DESC"
         ).fetchall()
+    sources = [{"source": r["source"],
+                "display_name": SOURCE_DISPLAY.get(r["source"], r["source"]),
+                "count": r["count"], "latest": r["latest"]} for r in src_rows]
     return {
         "total_qdii": total_qdii,
         "latest_collect": latest,
+        "sources": sources,
         "status_dist": [dict(r) for r in dist],
         "share_class_dist": [dict(r) for r in cls],
     }

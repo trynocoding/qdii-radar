@@ -30,6 +30,16 @@ EFUNDS_DATES_URL = "https://api.efunds.com.cn/xcowch/front/fund/tradestatus/{cod
 EFUNDS_STATUS_URL = "https://api.efunds.com.cn/xcowch/front/fund/tradestatus/{code}"
 SOURCE_EFUNDS = "yifangda"
 
+# ---- 来源展示名(业务语义) ----
+# eastmoney 域名实为东方财富旗下"天天基金"代销渠道数据,故对外展示为"天天基金(代销)";
+# 官网源为基金管理人直销渠道。二者是不同业务事实,非互验关系。
+SOURCE_DISPLAY = {
+    SOURCE_EASTMONEY: "天天基金(代销)",
+    SOURCE_GUANGFA: "广发官网(直销)",
+    SOURCE_BOSERA: "博时官网(直销)",
+    SOURCE_EFUNDS: "易方达官网(直销)",
+}
+
 # ---- HTTP ----
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
@@ -60,3 +70,11 @@ UNIT_MULTIPLIER = {
 # 看板全局趋势图：回看近 N 天、展示变化最多的前 N 只基金限额走势
 TREND_DAYS = 7
 TREND_TOP = 8
+
+# ---- 过期判定 ----
+# 主源(代销)单轮全量采集约 25 分钟(740 只 × 2s),交易时段每小时一轮。
+# 某基金最近成功快照早于"主源本轮基准 − 此阈值"视为本轮未成功采集(已过期)。
+# 以主源 MAX(collected_at) 为基准而非当前时间:scheduler 仅交易时段运行,
+# 用当前时间会在收盘/夜间把全库误判为过期。45 分钟 > 单轮时长(不误判同轮先采的),
+# < 60 分钟(两轮间隔,能识别上一轮失败的)。
+STALE_THRESHOLD_MINUTES = 45
