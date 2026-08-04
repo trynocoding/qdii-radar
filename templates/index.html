@@ -499,20 +499,28 @@ async function loadDashboard(){
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">暂无异常</td></tr>';
   document.getElementById('cross-tbody').innerHTML =
     (r.cross_check||[]).map(i => {
-      let note = '';
       const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
-      if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null) note='<span class="gf-fill">官网补全</span>';
-      else if(i.em_status==='限大额' && i.em_limit!=null && i.gf_limit!=null && i.gf_limit>i.em_limit) note='<span class="gf-fill">官网额度更高</span>';
-      else if(i.gf_status==='无数据') note='<span class="muted">官网未覆盖</span>';
-      else note='<span class="gf-diff">数值/状态差异</span>';
-      const emTxt = i.em_limit!=null ? (i.em_limit===0?'':i.em_limit+'元') : '';
-      const gfTxt = i.gf_limit_raw || (i.gf_limit!=null? i.gf_limit+'元':'');
+      const emTxt = i.em_status==='限大额' ? (i.em_limit!=null? fmtYuan(i.em_limit) : '限大额')
+                  : (i.em_status==='开放申购' ? '不限' : '');
+      const gfTxt = i.gf_status==='限大额' ? (i.gf_limit!=null? fmtYuan(i.gf_limit) : '限大额')
+                  : (i.gf_status==='开放申购' ? '不限' : '');
+      let note = '', cls = '';
+      if(i.gf_status==='无数据'){ note='官网未覆盖'; }
+      else if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null){ note='官网补全'; cls='gf-fill'; }
+      else if(i.em_status==='限大额' && i.em_limit!=null && i.gf_limit!=null && i.gf_limit>i.em_limit){ note='官网额度更高'; cls='gf-fill'; }
+      else { note='数值/状态差异'; cls='gf-diff'; }
+      const gfTitle = (src ? src+'官网直销' : '官网直销') + ' · ' + note;
+      const emCell = `${statusTag(i.em_status)} <span class="limit-val">${emTxt||'-'}</span>`;
+      const gfCell = i.gf_status
+        ? `${statusTag(i.gf_status)} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>`
+        : '<span class="muted">-</span>';
+      const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
       return `<tr class="data-row" onclick="showDetail('${i.code}',this)">
         <td class="code">${i.code}</td><td>${esc(i.name)}</td>
         <td>${clsTag(i.share_class)}</td>
-        <td>${statusTag(i.em_status)} <span class="muted">${emTxt}</span></td>
-        <td>${src?`<span class="src-gf">${src}</span> `:''}${statusTag(i.gf_status)} <span class="muted">${gfTxt}</span></td>
-        <td>${note}</td></tr>`;
+        <td>${emCell}</td>
+        <td>${gfCell}</td>
+        <td>${noteCell}</td></tr>`;
     }).join('') || '<tr><td colspan=6 class="muted">各渠道额度一致</td></tr>';
 }
 
