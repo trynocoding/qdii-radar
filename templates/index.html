@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QDII 基金额度查询</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #f5f7fa; color: #333; padding: 20px; max-width: 1240px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 14px; color: #1a73e8; }
+  h1 .muted { font-size: 13px; color: #aaa; font-weight: normal; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: #444; border-left: 3px solid #1a73e8; padding-left: 8px; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .stat { background: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); min-width: 140px; }
+  .stat .label { font-size: 12px; color: #888; }
+  .stat .value { font-size: 20px; font-weight: 600; color: #1a73e8; }
+  .stat .sub { font-size: 12px; color: #666; margin-top: 4px; line-height: 1.6; }
+  .panel { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 14px 16px; margin-bottom: 16px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
+  input, select, button { padding: 7px 11px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; outline: none; }
+  input:focus, select:focus { border-color: #1a73e8; }
+  input[type=text] { flex: 1; min-width: 200px; }
+  button { background: #1a73e8; color: #fff; border: none; cursor: pointer; }
+  button:hover { background: #1557b0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid #f0f0f0; }
+  th { background: #fafbfc; color: #666; font-weight: 600; font-size: 12px; }
+  tr.data-row:hover { background: #f5f7fa; cursor: pointer; }
+  .code { font-family: monospace; color: #1a73e8; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .tag-open { background: #e6f4ea; color: #137333; }
+  .tag-limit { background: #fef7e0; color: #b06000; }
+  .tag-pause { background: #fce8e6; color: #c5221f; }
+  .tag-nodata { background: #eee; color: #999; }
+  .cls { display: inline-block; min-width: 18px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; text-align: center; }
+  .cls-A { background: #e8f0fe; color: #1a73e8; }
+  .cls-C { background: #fef7e0; color: #b06000; }
+  .cls-other { background: #eee; color: #888; }
+  .limit-val { font-weight: 600; }
+  .anomaly { color: #c5221f; }
+  .type { color: #888; font-size: 12px; }
+  .history-row td { background: #fafbfc; padding: 10px; }
+  .history table { font-size: 12px; }
+  .history th, .history td { padding: 4px 8px; }
+  .muted { color: #aaa; font-size: 11px; }
+  .arrow { color: #999; margin: 0 4px; }
+  .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media(max-width: 820px){ .cols-2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>🌍 QDII 基金额度查询 <span class="muted">自用 · 人民币份额 · 数据源: 天天基金 · 小时级更新</span></h1>
+<div class="stats" id="stats"></div>
+
+<div class="panel">
+  <h2>🔥 可买额度 TOP（开放申购 / 高额度优先）</h2>
+  <table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
+  <tbody id="top-tbody"></tbody></table>
+</div>
+
+<div class="cols-2">
+  <div class="panel">
+    <h2>⏱ 近期额度变化</h2>
+    <table><thead><tr><th>名称</th><th>份额</th><th>变化</th><th>时间</th></tr></thead>
+    <tbody id="changes-tbody"></tbody></table>
+  </div>
+  <div class="panel">
+    <h2>⚠️ 异常待复核</h2>
+    <table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
+    <tbody id="anomaly-tbody"></tbody></table>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>🔍 全部 QDII 查询（仅人民币份额，点击行查看历史）</h2>
+  <div class="toolbar">
+    <input type="text" id="q" placeholder="按代码/名称/拼音搜索，如 纳斯达克 / 270042 / NSDQ">
+    <select id="share_class">
+      <option value="">全部份额</option>
+      <option value="A">A类</option>
+      <option value="C">C类</option>
+      <option value="D">D类</option>
+      <option value="E">E类</option>
+      <option value="I">I类</option>
+      <option value="无">无标识</option>
+    </select>
+    <select id="status">
+      <option value="">全部状态</option>
+      <option value="开放申购">开放申购</option>
+      <option value="限大额">限大额</option>
+      <option value="暂停申购">暂停申购</option>
+      <option value="无数据">无数据</option>
+    </select>
+    <select id="sort">
+      <option value="buyable">可买优先</option>
+      <option value="limit_desc">限额高->低</option>
+      <option value="limit_asc">限额低->高</option>
+      <option value="code_asc">代码</option>
+      <option value="name_asc">名称</option>
+    </select>
+    <button onclick="search()">搜索</button>
+  </div>
+  <table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
+  <tbody id="list-tbody"></tbody></table>
+</div>
+
+<script>
+const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','无数据':'tag-nodata'};
+function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${s||'-'}</span>`; }
+function clsTag(c){
+  if(c==='A'||c==='C') return `<span class="cls cls-${c}">${c}</span>`;
+  if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
+  return `<span class="cls cls-other">-</span>`;
+}
+function fmtLimit(i){
+  if(!i) return '-';
+  const s = i.subscribe_status;
+  if(s==='开放申购') return '开放申购';
+  if(s==='暂停申购') return '暂停';
+  if(s==='无数据' || !s) return '-';
+  if(s==='限大额') return i.daily_limit_raw || (i.daily_limit_yuan? i.daily_limit_yuan+'元':'限大额');
+  return s;
+}
+function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
+function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
+function esc(s){ return (s||'').replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+
+let expandedCode = null;
+async function showDetail(code, tr){
+  const exist = document.querySelector('.history-row');
+  if (exist) exist.remove();
+  if (expandedCode === code){ expandedCode = null; return; }
+  expandedCode = code;
+  const r = await (await fetch(`/api/quota/${code}`)).json();
+  if (r.error){ alert(r.error); expandedCode=null; return; }
+  const hist = (r.history||[]).map(h =>
+    `<tr><td>${statusTag(h.subscribe_status)}</td>
+     <td>${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? h.daily_limit_yuan+'元':'-'))}</td>
+     <td class="muted">${fmtTime(h.collected_at)}</td>
+     <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
+  const row = document.createElement('tr');
+  row.className = 'history-row';
+  row.innerHTML = `<td colspan="7"><div class="history">
+    <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
+    <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
+    <table style="margin-top:6px"><thead><tr><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
+    <tbody>${hist||'<tr><td colspan=4 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
+  tr.parentNode.insertBefore(row, tr.nextSibling);
+}
+
+async function loadStats(){
+  const r = await (await fetch('/api/stats')).json();
+  const dist = (r.status_dist||[]).map(d => `${d.subscribe_status}:${d.c}`).join(' · ');
+  const cls = (r.share_class_dist||[]).map(d => `${d.share_class||'-'}:${d.c}`).join(' · ');
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><div class="label">人民币QDII份额数</div><div class="value">${r.total_qdii}</div></div>
+    <div class="stat"><div class="label">最新采集</div><div class="value" style="font-size:14px">${fmtTime(r.latest_collect)}</div></div>
+    <div class="stat" style="min-width:240px"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
+    <div class="stat" style="min-width:240px"><div class="label">份额类别分布</div><div class="sub">${cls||'-'}</div></div>`;
+}
+
+async function loadDashboard(){
+  const r = await (await fetch('/api/dashboard')).json();
+  document.getElementById('top-tbody').innerHTML =
+    (r.top_buyable||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)">
+      <td class="code">${i.code}</td><td>${esc(i.name)}</td>
+      <td>${clsTag(i.share_class)}</td>
+      <td>${statusTag(i.subscribe_status)}</td>
+      <td class="limit-val">${fmtLimit(i)}</td>
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无</td></tr>';
+  document.getElementById('changes-tbody').innerHTML =
+    (r.recent_changes||[]).map(i => `<tr><td>${esc(i.name)}</td>
+      <td>${clsTag(i.share_class)}</td>
+      <td><span class="muted">${i.prev_status||'-'}(${i.prev_limit??'-'})</span>
+          <span class="arrow">-></span> ${statusTag(i.cur_status)} ${i.cur_limit??'-'}</td>
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
+  document.getElementById('anomaly-tbody').innerHTML =
+    (r.anomalies||[]).map(i => `<tr><td>${esc(i.name)}</td>
+      <td>${clsTag(i.share_class)}</td>
+      <td>${statusTag(i.subscribe_status)}</td>
+      <td>${fmtLimit(i)}</td>
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">无异常 🎉</td></tr>';
+}
+
+async function search(){
+  const q = document.getElementById('q').value.trim();
+  const sc = document.getElementById('share_class').value;
+  const status = document.getElementById('status').value;
+  const sort = document.getElementById('sort').value;
+  const r = await (await fetch(`/api/qdii?q=${encodeURIComponent(q)}&share_class=${sc}&status=${status}&sort=${sort}&limit=400`)).json();
+  expandedCode = null;
+  document.getElementById('list-tbody').innerHTML =
+    (r.items||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)">
+      <td class="code">${i.code}</td>
+      <td>${esc(i.name)}${anomalyMark(i)}</td>
+      <td class="type">${esc(i.type||'')}</td>
+      <td>${clsTag(i.share_class)}</td>
+      <td>${statusTag(i.subscribe_status)}</td>
+      <td class="limit-val">${fmtLimit(i)}</td>
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=7 class="muted">无结果</td></tr>';
+}
+
+document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
+loadStats(); loadDashboard(); search();
+</script>
+</body>
+</html>
