@@ -1,0 +1,28 @@
+# 虚拟环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 版本控制与本地工具
+.git/
+.gitignore
+.idea/
+.vscode/
+.claude/
+.codegraph/
+.worktrees/
+
+# 运行时数据（由卷挂载，不打入镜像）
+data/*.db
+data/*.db-journal
+*.log
+
+# 非运行必需的文档与测试
+tests/
+PLAN.md
+README.md
+deploy/
+Dockerfile
+docker-compose.yml
+.dockerignore

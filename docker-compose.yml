@@ -1,0 +1,28 @@
+# QDII 额度雷达 - 容器编排
+# 两个服务共享同一镜像、同一 data 卷（SQLite 文件锁在 bind mount 上同主机有效：
+# web 只读查询，scheduler 写入快照，互不冲突）
+services:
+  web:
+    build: .
+    image: qdii-radar:latest
+    container_name: qdii-web
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+
+  scheduler:
+    build: .
+    image: qdii-radar:latest
+    container_name: qdii-scheduler
+    command: ["python", "scheduler.py", "serve"]
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped

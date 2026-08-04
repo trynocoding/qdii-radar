@@ -1,0 +1,35 @@
+# QDII 额度雷达 - 运行镜像
+# Web 服务与定时调度器共用此镜像，由 docker-compose 分别启动
+FROM python:3.10-slim
+
+# 时区与运行环境
+ENV TZ=Asia/Shanghai \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+# 安装时区数据并设置系统时区（调度器代码已硬编码 Asia/Shanghai，
+# 此处仅为让容器内 date / 日志时间与北京时间一致）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tzdata \
+    && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
+    && echo $TZ > /etc/timezone \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# 先复制依赖清单单独安装，利用 Docker 层缓存
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# 复制应用代码
+COPY app.py config.py db.py scheduler.py ./
+COPY collectors/ ./collectors/
+COPY templates/ ./templates/
+
+# data 目录由 compose 挂载卷持久化，此处仅占位
+RUN mkdir -p data
+
+EXPOSE 8000
+
+# 默认启动 Web 服务；scheduler 服务在 compose 中用 command 覆盖
+CMD ["python", "app.py"]

@@ -1,0 +1,17 @@
+# QDII Radar - Web 查询服务 (FastAPI)
+[Unit]
+Description=QDII Radar - Web 服务 (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/qdii-radar
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/qdii-radar/.venv/bin/python app.py
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

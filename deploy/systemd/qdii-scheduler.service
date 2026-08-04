@@ -1,0 +1,18 @@
+# QDII Radar - 定时采集调度器 (APScheduler)
+# 交易时段(北京时间 周一至周五)每小时采集各家额度，见 scheduler.py
+[Unit]
+Description=QDII Radar - 定时采集调度器 (APScheduler)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/qdii-radar
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/qdii-radar/.venv/bin/python scheduler.py serve
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
