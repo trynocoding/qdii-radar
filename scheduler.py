@@ -10,6 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from collectors.fund_list import collect_fund_list, get_qdii_codes  # noqa: E402
 from collectors.quota import collect_quota  # noqa: E402
+from collectors.guangfa import collect_gf, get_gf_codes  # noqa: E402
 from db import get_conn  # noqa: E402
 from config import TRADE_HOURS  # noqa: E402
 
@@ -58,6 +59,25 @@ def job_quota():
     log.info("限额采集完成: 成功%d 失败%d", s, f)
 
 
+def job_quota_gf():
+    """广发官网直销限额采集(独立校验源)"""
+    if not is_trade_time():
+        log.info("非交易时段, 跳过广发限额采集")
+        return
+    started = datetime.now(BJT).isoformat(timespec="seconds")
+    codes = get_gf_codes()
+    log.info("开始广发限额采集, 共 %d 只", len(codes))
+    s, f = collect_gf(codes)
+    finished = datetime.now(BJT).isoformat(timespec="seconds")
+    status = "ok" if f == 0 else "partial"
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            ("quota_gf", status, len(codes), s, f, started, finished, ""))
+    log.info("广发限额采集完成: 成功%d 失败%d", s, f)
+
+
 def start_scheduler():
     """启动定时调度(阻塞)"""
     logging.basicConfig(level=logging.INFO,
@@ -67,7 +87,9 @@ def start_scheduler():
     sched.add_job(job_fund_list, CronTrigger(day_of_week="mon-fri", hour=9, minute=30))
     # 交易时段 10:00-15:00 每小时第5分钟采集限额
     sched.add_job(job_quota, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=5))
-    log.info("调度器已启动: 清单每日9:30, 限额交易时段每小时(10:05-15:05)")
+    # 广发官网直销限额(校验源): 交易时段每小时第35分钟, 与代销源错开
+    sched.add_job(job_quota_gf, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=35))
+    log.info("调度器已启动: 清单每日9:30, 限额交易时段每小时(10:05-15:05), 广发校验源10:35-15:35")
     try:
         sched.start()
     except (KeyboardInterrupt, SystemExit):
@@ -83,6 +105,15 @@ def run_once_quota(limit=None):
     return s, f
 
 
+def run_once_quota_gf(limit=None):
+    codes = get_gf_codes()
+    if limit:
+        codes = codes[:limit]
+    s, f = collect_gf(codes)
+    print(f"广发限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
+    return s, f
+
+
 def run_once_fund_list():
     total, qdii = collect_fund_list()
     print(f"基金清单更新: 共{total}只, QDII {qdii}只")
@@ -91,9 +122,10 @@ def run_once_fund_list():
 if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser(description="QDII额度调度器")
-    p.add_argument("cmd", choices=["serve", "quota", "fundlist"],
-                   nargs="?", default="serve", help="serve=启动定时; quota=立即采限额; fundlist=立即更新清单")
-    p.add_argument("--limit", type=int, help="quota时仅采集前N只(测试用)")
+    p.add_argument("cmd", choices=["serve", "quota", "gfquota", "fundlist"],
+                   nargs="?", default="serve",
+                   help="serve=启动定时; quota=立即采代销限额; gfquota=立即采广发官网限额; fundlist=立即更新清单")
+    p.add_argument("--limit", type=int, help="quota/gfquota时仅采集前N只(测试用)")
     args = p.parse_args()
 
     if args.cmd == "serve":
@@ -103,5 +135,7 @@ if __name__ == "__main__":
                             format="%(asctime)s %(levelname)s %(message)s")
         if args.cmd == "quota":
             run_once_quota(args.limit)
+        elif args.cmd == "gfquota":
+            run_once_quota_gf(args.limit)
         elif args.cmd == "fundlist":
             run_once_fund_list()

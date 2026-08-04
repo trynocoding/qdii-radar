@@ -8,3 +8,8 @@ __pycache__/
 data/*.db
 data/*.db-journal
 *.log
+
+# 编辑器/IDE/工具本地目录
+.idea/
+.vscode/
+.claude/

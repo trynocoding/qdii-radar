@@ -39,6 +39,10 @@
   .cls-other { background: #eee; color: #888; }
   .limit-val { font-weight: 600; }
   .anomaly { color: #c5221f; }
+  .gf-fill { color: #137333; font-weight: 600; }
+  .gf-diff { color: #b06000; }
+  .src-gf { color: #137333; font-size: 11px; }
+  .src-em { color: #1a73e8; font-size: 11px; }
   .type { color: #888; font-size: 12px; }
   .history-row td { background: #fafbfc; padding: 10px; }
   .history table { font-size: 12px; }
@@ -50,7 +54,7 @@
 </style>
 </head>
 <body>
-<h1>🌍 QDII 基金额度查询 <span class="muted">自用 · 人民币份额 · 数据源: 天天基金 · 小时级更新</span></h1>
+<h1>🌍 QDII 基金额度查询 <span class="muted">自用 · 人民币份额 · 代销(天天基金)+官网(广发)双源校验 · 小时级更新</span></h1>
 <div class="stats" id="stats"></div>
 
 <div class="panel">
@@ -73,7 +77,13 @@
 </div>
 
 <div class="panel">
-  <h2>🔍 全部 QDII 查询（仅人民币份额，点击行查看历史）</h2>
+  <h2>🔀 多源校验差异（官网直销 vs 代销，点击行查看对比）</h2>
+  <table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销(天天基金)</th><th>官网(广发直销)</th><th>说明</th></tr></thead>
+  <tbody id="cross-tbody"></tbody></table>
+</div>
+
+<div class="panel">
+  <h2>🔍 全部 QDII 查询（仅人民币份额，点击行查看双源对比）</h2>
   <div class="toolbar">
     <input type="text" id="q" placeholder="按代码/名称/拼音搜索，如 纳斯达克 / 270042 / NSDQ">
     <select id="share_class">
@@ -101,7 +111,7 @@
     </select>
     <button onclick="search()">搜索</button>
   </div>
-  <table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
+  <table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>单日限额</th><th>官网限额</th><th>采集时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table>
 </div>
 
@@ -122,6 +132,21 @@ function fmtLimit(i){
   if(s==='限大额') return i.daily_limit_raw || (i.daily_limit_yuan? i.daily_limit_yuan+'元':'限大额');
   return s;
 }
+function fmtGf(i){
+  if(!i || !i.gf_status) return '<span class="muted">-</span>';
+  const s = i.gf_status;
+  let txt;
+  if(s==='开放申购') txt = '开放';
+  else if(s==='无数据') txt = '无';
+  else if(s==='限大额') txt = i.gf_limit_raw || (i.gf_limit!=null? i.gf_limit+'元':'限大额');
+  else txt = s;
+  // 校验标记: 代销限大额缺数值而官网补全 / 两源不一致
+  if(i.subscribe_status==='限大额' && i.daily_limit_yuan==null && i.gf_limit!=null)
+    return `<span class="gf-fill" title="官网补全(代销解析失败)">📌${txt}</span>`;
+  if(i.subscribe_status && s && (i.subscribe_status!==s || i.daily_limit_yuan!==i.gf_limit))
+    return `<span class="gf-diff" title="官网与代销不一致">⚠${txt}</span>`;
+  return txt;
+}
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
 function esc(s){ return (s||'').replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
@@ -132,20 +157,32 @@ async function showDetail(code, tr){
   if (exist) exist.remove();
   if (expandedCode === code){ expandedCode = null; return; }
   expandedCode = code;
-  const r = await (await fetch(`/api/quota/${code}`)).json();
+  const r = await (await fetch(`/api/compare/${code}`)).json();
   if (r.error){ alert(r.error); expandedCode=null; return; }
+  const em = (r.latest||{}).eastmoney, gf = (r.latest||{}).guangfa;
+  const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
+     <td>${statusTag(x.subscribe_status)}</td>
+     <td>${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? x.daily_limit_yuan+'元':'-'))}</td>
+     <td class="muted">${fmtTime(x.collected_at)}</td></tr>`
+     : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">无数据</td></tr>`;
   const hist = (r.history||[]).map(h =>
-    `<tr><td>${statusTag(h.subscribe_status)}</td>
+    `<tr><td class="${h.source==='guangfa'?'src-gf':'src-em'}">${h.source==='guangfa'?'官网':'代销'}</td>
+     <td>${statusTag(h.subscribe_status)}</td>
      <td>${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? h.daily_limit_yuan+'元':'-'))}</td>
      <td class="muted">${fmtTime(h.collected_at)}</td>
      <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
+  const vCls = r.verdict==='一致'?'tag-open':(r.verdict.includes('补全')?'tag-limit':(r.verdict==='无数据'?'tag-nodata':'tag-pause'));
   const row = document.createElement('tr');
   row.className = 'history-row';
-  row.innerHTML = `<td colspan="7"><div class="history">
+  row.innerHTML = `<td colspan="8"><div class="history">
     <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
-    <table style="margin-top:6px"><thead><tr><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
-    <tbody>${hist||'<tr><td colspan=4 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
+    <span class="tag ${vCls}" style="margin-left:8px">校验: ${r.verdict}</span>
+    <table style="margin-top:6px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
+    <tbody>${srcRow('代销(天天基金)','src-em',em)}${srcRow('官网(广发直销)','src-gf',gf)}</tbody></table>
+    <div class="muted" style="margin:6px 0 2px">历史记录(双源混合, 按时间倒序)</div>
+    <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
+    <tbody>${hist||'<tr><td colspan=5 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
   tr.parentNode.insertBefore(row, tr.nextSibling);
 }
 
@@ -181,6 +218,21 @@ async function loadDashboard(){
       <td>${statusTag(i.subscribe_status)}</td>
       <td>${fmtLimit(i)}</td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">无异常 🎉</td></tr>';
+  document.getElementById('cross-tbody').innerHTML =
+    (r.cross_check||[]).map(i => {
+      let note = '';
+      if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null) note='<span class="gf-fill">📌 官网补全</span>';
+      else if(i.gf_status==='无数据') note='<span class="muted">官网未覆盖</span>';
+      else note='<span class="gf-diff">数值/状态差异</span>';
+      const emTxt = i.em_limit!=null ? (i.em_limit===0?'':i.em_limit+'元') : '';
+      const gfTxt = i.gf_limit_raw || (i.gf_limit!=null? i.gf_limit+'元':'');
+      return `<tr class="data-row" onclick="showDetail('${i.code}',this)">
+        <td class="code">${i.code}</td><td>${esc(i.name)}</td>
+        <td>${clsTag(i.share_class)}</td>
+        <td>${statusTag(i.em_status)} <span class="muted">${emTxt}</span></td>
+        <td>${statusTag(i.gf_status)} <span class="muted">${gfTxt}</span></td>
+        <td>${note}</td></tr>`;
+    }).join('') || '<tr><td colspan=6 class="muted">双源全部一致 🎉</td></tr>';
 }
 
 async function search(){
@@ -198,7 +250,8 @@ async function search(){
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=7 class="muted">无结果</td></tr>';
+      <td>${fmtGf(i)}</td>
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">无结果</td></tr>';
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
