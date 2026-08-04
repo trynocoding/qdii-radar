@@ -192,6 +192,28 @@
     .brand-sub{display:none;}
     body{padding:0 14px 50px;}
   }
+  @media(max-width:640px){
+    /* 检索结果卡片化: 8 列表格横向滚动效率差, 改为双列卡片 */
+    #list-table thead{display:none;}
+    #list-table tbody tr.data-row{
+      display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;
+      padding:12px;margin-bottom:10px;border:1px solid var(--border);
+      border-radius:12px;background:var(--surface-2);
+    }
+    #list-table tbody td{display:flex;flex-direction:column;border:none;padding:1px 0;white-space:normal;}
+    #list-table tbody td::before{font-size:10px;color:var(--text-faint);letter-spacing:.4px;margin-bottom:2px;}
+    #list-table tbody td:nth-child(1)::before{content:"代码";}
+    #list-table tbody td:nth-child(2){grid-column:1/-1;}
+    #list-table tbody td:nth-child(2)::before{content:"名称";}
+    #list-table tbody td:nth-child(3)::before{content:"类型";}
+    #list-table tbody td:nth-child(4)::before{content:"份额";}
+    #list-table tbody td:nth-child(5)::before{content:"代销状态";}
+    #list-table tbody td:nth-child(6)::before{content:"代销限额";}
+    #list-table tbody td:nth-child(7)::before{content:"直销限额";}
+    #list-table tbody td:nth-child(8)::before{content:"采集时间";}
+    .toolbar input,.toolbar select,.toolbar button{flex:1 1 calc(50% - 5px);min-width:0;}
+    .toolbar input[type=text]{flex:1 1 100%;}
+  }
 </style>
 </head>
 <body>
@@ -209,38 +231,7 @@
 <div class="stats" id="stats"></div>
 
 <div class="panel">
-  <h2>近 7 日限额趋势</h2>
-  <div style="height:280px"><canvas id="trendChart"></canvas></div>
-  <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无限额变化数据</div>
-</div>
-
-<div class="panel">
-  <h2>可买额度 <span class="hint">TOP 20 · 按限额降序</span></h2>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
-  <tbody id="top-tbody"></tbody></table></div>
-</div>
-
-<div class="cols-2">
-  <div class="panel">
-    <h2>额度变化</h2>
-    <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>变化</th><th>时间</th></tr></thead>
-    <tbody id="changes-tbody"></tbody></table></div>
-  </div>
-  <div class="panel">
-    <h2>异常待复核</h2>
-    <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
-    <tbody id="anomaly-tbody"></tbody></table></div>
-  </div>
-</div>
-
-<div class="panel">
-  <h2>渠道额度差异 <span class="hint">代销 vs 官网直销</span></h2>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销限额</th><th>直销限额</th><th>说明</th></tr></thead>
-  <tbody id="cross-tbody"></tbody></table></div>
-</div>
-
-<div class="panel">
-  <h2>基金检索</h2>
+  <h2>基金检索 <span class="hint">代码 / 名称 / 拼音</span></h2>
   <div class="toolbar">
     <input type="text" id="q" placeholder="搜索代码 / 名称 / 拼音">
     <select id="share_class">
@@ -269,8 +260,40 @@
     <button class="btn" onclick="search()">搜索</button>
   </div>
   <div id="list-meta" class="muted" style="margin:0 0 8px;min-height:16px;font-size:12px"></div>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>直销限额</th><th>采集时间</th></tr></thead>
+  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>直销限额</th><th>采集时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
+</div>
+
+<div class="panel">
+  <h2>近 7 日限额趋势</h2>
+  <div style="height:280px"><canvas id="trendChart"></canvas></div>
+  <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无限额变化数据</div>
+  <div class="muted" style="margin-top:6px;font-size:11px">标记: ● 限大额 · ✕ 暂停申购 · ◆ 开放(不限); 对数轴下暂停/不限以哨兵位置落点, 状态见悬停提示</div>
+</div>
+
+<div class="panel">
+  <h2>可买额度 <span class="hint">TOP 20 · 按限额降序</span></h2>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
+  <tbody id="top-tbody"></tbody></table></div>
+</div>
+
+<div class="cols-2">
+  <div class="panel">
+    <h2>额度变化</h2>
+    <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>变化</th><th>时间</th></tr></thead>
+    <tbody id="changes-tbody"></tbody></table></div>
+  </div>
+  <div class="panel">
+    <h2>异常待复核</h2>
+    <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
+    <tbody id="anomaly-tbody"></tbody></table></div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>渠道额度差异 <span class="hint">代销 vs 官网直销</span></h2>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销限额</th><th>直销限额</th><th>说明</th></tr></thead>
+  <tbody id="cross-tbody"></tbody></table></div>
 </div>
 
 <button id="back-top" title="回到顶部" aria-label="回到顶部">↑</button>
@@ -332,6 +355,14 @@ function changeTag(ct){
 }
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
 function esc(s){ return (s||'').replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+/* 趋势图 tooltip: 区分暂停/不限/无数据事件(对数轴下这些点用哨兵 y, 需还原真实状态) */
+function trendTooltipLabel(c){
+  const rs=c.dataset._rawStatus&&c.dataset._rawStatus[c.dataIndex];
+  if(rs==='暂停') return `${c.dataset.label}: 暂停申购`;
+  if(rs==='不限') return `${c.dataset.label}: 开放(不限)`;
+  if(rs==='无数据') return `${c.dataset.label}: -`;
+  return `${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`;
+}
 
 /* ============ 主题与图表配色 ============ */
 function isDark(){ return document.documentElement.getAttribute('data-theme') !== 'light'; }
@@ -412,12 +443,28 @@ function renderDetailChart(history){
   const labels = [...new Set(sorted.map(h=>h.collected_at))].sort();
   const em = sorted.filter(h=>h.source==='eastmoney');
   const gf = sorted.filter(h=>h.source!=='eastmoney');
-  const mkDataset = (arr,label,color)=> arr.length ? {
-    label, data: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (!h||h.daily_limit_yuan===0||h.daily_limit_yuan==null)?null:h.daily_limit_yuan; }),
-    borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
-    pointRadius: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?6:3; }),
-    pointBackgroundColor: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?C.red:color; }),
-  } : null;
+  const mkDataset = (arr,label,color)=> {
+    if(!arr.length) return null;
+    const pts = labels.map(t=> arr.find(x=>x.collected_at===t));
+    const posVals = arr.filter(h=>h.daily_limit_yuan>0).map(h=>h.daily_limit_yuan);
+    const posMin = posVals.length? Math.min(...posVals) : null;
+    const posMax = posVals.length? Math.max(...posVals) : null;
+    const data = pts.map(h=>{
+      if(!h) return null;
+      if(h.daily_limit_yuan>0) return h.daily_limit_yuan;
+      if(h.daily_limit_yuan===0) return posMin; // 暂停 -> 哨兵(底部)
+      return posMax;                            // 不限 -> 哨兵(顶部)
+    });
+    const rawStatus = pts.map(h=> h? (h.daily_limit_yuan===0?'暂停':(h.daily_limit_yuan==null?'不限':'限大额')) : '无数据');
+    return {
+      label, data, _rawStatus: rawStatus,
+      borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
+      pointRadius: pts.map(h=> h&&h.is_anomaly? 6 : (h&&(h.daily_limit_yuan===0||h.daily_limit_yuan==null)? 5 : 3)),
+      pointStyle: pts.map(h=> h&&h.daily_limit_yuan===0 ? 'cross' : (h&&h.daily_limit_yuan==null ? 'rectRot' : 'circle')),
+      pointBackgroundColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&h.daily_limit_yuan===0 ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
+      pointBorderColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&h.daily_limit_yuan===0 ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
+    };
+  };
   const datasets = [mkDataset(em,'代销(天天基金)',C.em), mkDataset(gf,'官网直销',C.gf)].filter(Boolean);
   detailChart = new Chart(ctx, {
     type:'line',
@@ -426,7 +473,7 @@ function renderDetailChart(history){
       responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{labels:{color:C.text,font:{size:11},boxWidth:14}},
         tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
-          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`}} },
+          label:trendTooltipLabel}} },
       scales:{
         y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
            ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
@@ -439,83 +486,119 @@ function renderDetailChart(history){
 }
 
 async function loadTrends(){
-  const r = await (await fetch('/api/trends')).json();
-  const items = r.items||[];
-  const ctx = document.getElementById('trendChart');
-  const empty = document.getElementById('trend-empty');
-  if(!items.length){ if(empty) empty.style.display='block'; if(ctx) ctx.style.display='none'; return; }
-  if(empty) empty.style.display='none';
-  if(ctx) ctx.style.display='block';
-  const C = chartColors();
-  const labels = [...new Set(items.flatMap(it=>it.points.map(p=>p.t)))].sort();
-  const datasets = items.map((it,idx)=>{
-    const color = C.palette[idx%C.palette.length];
-    return {
-      label: `${it.code} ${it.name.slice(0,10)}`,
-      data: labels.map(t=>{ const p=it.points.find(x=>x.t===t); return (!p||p.limit===0||p.limit==null)?null:p.limit; }),
-      borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, pointRadius:3, borderWidth:2,
-    };
-  });
-  if(trendChart){ trendChart.destroy(); trendChart=null; }
-  trendChart = new Chart(ctx, {
-    type:'line',
-    data:{labels, datasets},
-    options:{
-      responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{display:true,position:'bottom',labels:{color:C.text,font:{size:10},boxWidth:12}},
-        tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
-          label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`}} },
-      scales:{
-        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
-           ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
-           grid:{color:C.grid}},
-        x:{ticks:{color:C.text,font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}},
-           grid:{color:C.grid}}
+  try{
+    const r = await (await fetch('/api/trends')).json();
+    const items = r.items||[];
+    const ctx = document.getElementById('trendChart');
+    const empty = document.getElementById('trend-empty');
+    if(!items.length){ if(empty){ empty.style.display='block'; empty.textContent='暂无限额变化数据'; empty.style.color=''; } if(ctx) ctx.style.display='none'; return; }
+    if(empty) empty.style.display='none';
+    if(ctx) ctx.style.display='block';
+    const C = chartColors();
+    const labels = [...new Set(items.flatMap(it=>it.points.map(p=>p.t)))].sort();
+    const datasets = items.map((it,idx)=>{
+      const color = C.palette[idx%C.palette.length];
+      const pts = labels.map(t=> it.points.find(x=>x.t===t));
+      const posVals = it.points.filter(p=>p.limit>0).map(p=>p.limit);
+      const posMin = posVals.length? Math.min(...posVals) : null;
+      const posMax = posVals.length? Math.max(...posVals) : null;
+      const data = pts.map(p=>{
+        if(!p) return null;            // 无数据
+        if(p.limit>0) return p.limit;  // 限大额
+        if(p.limit===0) return posMin; // 暂停 -> 哨兵(底部, 区分于不限)
+        return posMax;                 // 不限 -> 哨兵(顶部)
+      });
+      const rawStatus = pts.map(p=> p? (p.limit===0?'暂停':(p.limit==null?'不限':'限大额')) : '无数据');
+      return {
+        label: `${it.code} ${it.name.slice(0,10)}`,
+        data, _rawStatus: rawStatus,
+        borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
+        pointRadius: pts.map(p=> p&&p.limit>0 ? 3 : (p? 6 : 0)),
+        pointStyle: pts.map(p=> p&&p.limit===0 ? 'cross' : (p&&p.limit==null ? 'rectRot' : 'circle')),
+        pointBackgroundColor: pts.map(p=> p&&p.limit===0 ? C.red : (p&&p.limit==null ? C.gf : color)),
+        pointBorderColor: pts.map(p=> p&&p.limit===0 ? C.red : (p&&p.limit==null ? C.gf : color)),
+      };
+    });
+    if(trendChart){ trendChart.destroy(); trendChart=null; }
+    trendChart = new Chart(ctx, {
+      type:'line',
+      data:{labels, datasets},
+      options:{
+        responsive:true, maintainAspectRatio:false,
+        plugins:{ legend:{display:true,position:'bottom',labels:{color:C.text,font:{size:10},boxWidth:12}},
+          tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
+            label:trendTooltipLabel}} },
+        scales:{
+          y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
+             ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
+             grid:{color:C.grid}},
+          x:{ticks:{color:C.text,font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}},
+             grid:{color:C.grid}}
+        }
       }
-    }
-  });
+    });
+  }catch(e){
+    const ctx = document.getElementById('trendChart'); if(ctx) ctx.style.display='none';
+    const empty = document.getElementById('trend-empty');
+    if(empty){ empty.style.display='block'; empty.textContent='趋势加载失败,请稍后重试'; empty.style.color='var(--red)'; }
+  }
 }
 
 async function loadStats(){
-  const r = await (await fetch('/api/stats')).json();
-  const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b> ${d.c}`).join(' · ');
-  const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
-  // 各源时效:展示名 + 覆盖数 + 最近成功时间 + 最近一轮采集成功/失败数
-  const srcList = (r.sources||[]).map(s => {
-    const run = s.last_run;
-    const runTxt = run ? (run.fail > 0 ? ` · <span style="color:var(--red);font-weight:600">失败${run.fail}</span>` : ` · <span style="color:var(--green)">成功${run.success}</span>`) : '';
-    return `<div>${esc(s.display_name)} <b>${s.count}</b> · <span class="muted">${fmtTime(s.latest)}</span>${runTxt}</div>`;
-  }).join('');
-  // 主源(代销)若滞后于其他源,提示用户主列表数据非最新
-  const srcLatest = (r.sources||[]).map(s=>s.latest).filter(Boolean).sort().pop();
-  const lag = srcLatest && r.latest_collect && srcLatest > r.latest_collect;
-  const lagNote = lag ? `<div style="margin-bottom:4px;color:var(--amber)">主源(代销)较最新源滞后</div>` : '';
-  document.getElementById('stats').innerHTML = `
-    <div class="stat"><div class="label">QDII 基金数</div><div class="value">${r.total_qdii}</div></div>
-    <div class="stat"><div class="label">数据时效 <span class="muted" style="font-weight:400;font-size:11px">主源·代销</span></div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="sub">${lagNote}${srcList||'-'}</div></div>
-    <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
-    <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div></div>`;
-  const lu = document.getElementById('last-update');
-  if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
+  try{
+    const r = await (await fetch('/api/stats')).json();
+    const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b> ${d.c}`).join(' · ');
+    const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
+    const baseMs = r.latest_collect? new Date(r.latest_collect).getTime() : null;
+    // 各源时效: 展示名 + 覆盖数 + 最近成功时间 + 与主源时间差 + 成功/失败数
+    const srcList = (r.sources||[]).map(s => {
+      const run = s.last_run;
+      const runTxt = run ? (run.fail > 0 ? ` · <span style="color:var(--red);font-weight:600">失败${run.fail}</span>` : ` · <span style="color:var(--green)">成功${run.success}</span>`) : '';
+      let diffTxt = '';
+      if(baseMs!=null && s.latest){
+        const dm = Math.round((new Date(s.latest).getTime() - baseMs)/60000);
+        if(dm>0) diffTxt = ` · <span style="color:var(--amber)">较主源快${dm}分钟</span>`;
+        else if(dm<0) diffTxt = ` · <span class="muted">较主源慢${-dm}分钟</span>`;
+      }
+      return `<div>${esc(s.display_name)} <b>${s.count}</b> · <span class="muted">${fmtTime(s.latest)}</span>${runTxt}${diffTxt}</div>`;
+    }).join('');
+    // 主源(代销)若滞后于其他源,提示用户主列表数据非最新
+    const srcLatest = (r.sources||[]).map(s=>s.latest).filter(Boolean).sort().pop();
+    const lag = srcLatest && r.latest_collect && srcLatest > r.latest_collect;
+    const lagNote = lag ? `<div style="margin-bottom:4px;color:var(--amber)">主源(代销)较最新源滞后</div>` : '';
+    document.getElementById('stats').innerHTML = `
+      <div class="stat"><div class="label">QDII 基金数</div><div class="value">${r.total_qdii}</div></div>
+      <div class="stat"><div class="label">数据时效 <span class="muted" style="font-weight:400;font-size:11px">主源·代销</span></div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="sub">${lagNote}${srcList||'-'}</div></div>
+      <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
+      <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div></div>`;
+    const lu = document.getElementById('last-update');
+    if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
+  }catch(e){
+    document.getElementById('stats').innerHTML = `<div class="stat"><div class="label">数据时效</div><div class="sub" style="color:var(--red)">统计加载失败,请稍后重试</div></div>`;
+  }
 }
 
 async function loadDashboard(){
+  const setLoad = (id,n)=>{ const el=document.getElementById(id); if(el) el.innerHTML=`<tr><td colspan="${n}" class="muted" style="text-align:center;padding:14px">加载中…</td></tr>`; };
+  setLoad('top-tbody',6); setLoad('changes-tbody',4); setLoad('anomaly-tbody',5); setLoad('cross-tbody',6);
+  try{
   const r = await (await fetch('/api/dashboard')).json();
+  const a11y = (i)=> `tabindex="0" data-code="${i.code}" aria-label="${esc(i.code+' '+i.name)} 详情"`;
   document.getElementById('top-tbody').innerHTML =
-    (r.top_buyable||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)">
+    (r.top_buyable||[]).map(i => `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)">
       <td class="code">${i.code}</td><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
       <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
   document.getElementById('changes-tbody').innerHTML =
-    (r.recent_changes||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
+    (r.recent_changes||[]).map(i => `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${changeTag(i.change_type)}<span class="muted">${i.prev_status||'-'} ${fmtChangeLimit(i.prev_status,i.prev_limit)}</span>
           <span class="arrow">→</span> ${statusTag(i.cur_status)} <span class="limit-val">${fmtChangeLimit(i.cur_status,i.cur_limit)}</span></td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
   document.getElementById('anomaly-tbody').innerHTML =
-    (r.anomalies||[]).map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
+    (r.anomalies||[]).map(i => `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)"><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td>${fmtLimit(i)}</td>
@@ -538,13 +621,17 @@ async function loadDashboard(){
         ? `${statusTag(i.gf_status)} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>`
         : '<span class="muted">-</span>';
       const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
-      return `<tr class="data-row" onclick="showDetail('${i.code}',this)">
+      return `<tr class="data-row" ${a11y(i)} onclick="showDetail('${i.code}',this)">
         <td class="code">${i.code}</td><td>${esc(i.name)}</td>
         <td>${clsTag(i.share_class)}</td>
         <td>${emCell}</td>
         <td>${gfCell}</td>
         <td>${noteCell}</td></tr>`;
     }).join('') || '<tr><td colspan=6 class="muted">各渠道额度一致</td></tr>';
+  }catch(e){
+    const fail = (id,n)=>{ const el=document.getElementById(id); if(el) el.innerHTML=`<tr><td colspan="${n}" class="muted" style="text-align:center;padding:14px;color:var(--red)">加载失败</td></tr>`; };
+    fail('top-tbody',6); fail('changes-tbody',4); fail('anomaly-tbody',5); fail('cross-tbody',6);
+  }
 }
 
 async function search(full){
@@ -553,35 +640,51 @@ async function search(full){
   const status = document.getElementById('status').value;
   const sort = document.getElementById('sort').value;
   const limit = full? 1000 : 400;
-  const r = await (await fetch(`/api/qdii?q=${encodeURIComponent(q)}&share_class=${sc}&status=${status}&sort=${sort}&limit=${limit}`)).json();
-  expandedCode = null;
-  const items = r.items||[];
-  document.getElementById('list-tbody').innerHTML =
-    items.map(i => `<tr class="data-row" onclick="showDetail('${i.code}',this)">
-      <td class="code">${i.code}</td>
-      <td>${esc(i.name)}${anomalyMark(i)}</td>
-      <td class="type">${esc(i.type||'')}</td>
-      <td>${clsTag(i.share_class)}</td>
-      <td>${statusTag(i.subscribe_status)}</td>
-      <td class="limit-val">${fmtLimit(i)}</td>
-      <td class="limit-val">${fmtGf(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">暂无结果</td></tr>';
-  // 显示"已显示 X / 共 Y",截断时提供"显示全部"
-  const total = r.total_count!=null? r.total_count : items.length;
-  const shown = items.length;
   const meta = document.getElementById('list-meta');
-  if(meta){
-    if(total > shown){
-      meta.innerHTML = `共 <b>${total}</b> 条 · 已显示 <b>${shown}</b> 条 <button class="btn" style="padding:4px 12px;font-size:12px;margin-left:8px" onclick="search(true)">显示全部 ${total} 条</button>`;
-    } else if(total > 0){
-      meta.innerHTML = `共 <b>${total}</b> 条`;
-    } else {
-      meta.innerHTML = '';
+  const tbody = document.getElementById('list-tbody');
+  if(meta) meta.innerHTML = '<span class="muted">加载中…</span>';
+  tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
+  try{
+    const r = await (await fetch(`/api/qdii?q=${encodeURIComponent(q)}&share_class=${sc}&status=${status}&sort=${sort}&limit=${limit}`)).json();
+    expandedCode = null;
+    const items = r.items||[];
+    tbody.innerHTML =
+      items.map(i => `<tr class="data-row" tabindex="0" data-code="${i.code}" aria-label="${esc(i.code+' '+i.name)} 详情" onclick="showDetail('${i.code}',this)">
+        <td class="code">${i.code}</td>
+        <td>${esc(i.name)}${anomalyMark(i)}</td>
+        <td class="type">${esc(i.type||'')}</td>
+        <td>${clsTag(i.share_class)}</td>
+        <td>${statusTag(i.subscribe_status)}</td>
+        <td class="limit-val">${fmtLimit(i)}</td>
+        <td class="limit-val">${fmtGf(i)}</td>
+        <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+    // 显示"已显示 X / 共 Y",截断时提供"显示全部"
+    const total = r.total_count!=null? r.total_count : items.length;
+    const shown = items.length;
+    if(meta){
+      if(total > shown){
+        meta.innerHTML = `共 <b>${total}</b> 条 · 已显示 <b>${shown}</b> 条 <button class="btn" style="padding:4px 12px;font-size:12px;margin-left:8px" onclick="search(true)">显示全部 ${total} 条</button>`;
+      } else if(total > 0){
+        meta.innerHTML = `共 <b>${total}</b> 条`;
+      } else {
+        meta.innerHTML = '';
+      }
     }
+  }catch(e){
+    if(meta) meta.innerHTML = '<span style="color:var(--red)">加载失败,请稍后重试</span>';
+    tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
   }
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
+/* 键盘可访问: data-row 聚焦后 Enter/Space 展开详情(原仅 onclick, 键盘不可达) */
+document.addEventListener('keydown', e=>{
+  if((e.key==='Enter'||e.key===' ') && e.target.matches && e.target.matches('tr.data-row')){
+    e.preventDefault();
+    const code = e.target.dataset.code;
+    if(code) showDetail(code, e.target);
+  }
+});
 
 /* 回到顶部 */
 const backTop = document.getElementById('back-top');
