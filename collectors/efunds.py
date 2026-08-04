@@ -118,12 +118,15 @@ def parse_efunds(data):
 
 
 def get_efunds_codes():
-    """易方达旗下人民币 QDII 代码(基金简称以"易方达"开头)"""
+    """易方达旗下人民币 QDII 代码。
+
+    优先用 funds.manager 精确筛选; 未回填时回退 name LIKE '易方达%'。"""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT code FROM funds "
             "WHERE is_qdii=1 AND currency='人民币' AND name NOT LIKE '%后端%' "
-            "AND name LIKE '易方达%' ORDER BY code"
+            "AND (manager='易方达基金' OR (manager IS NULL AND name LIKE '易方达%')) "
+            "ORDER BY code"
         ).fetchall()
     return [r[0] for r in rows]
 

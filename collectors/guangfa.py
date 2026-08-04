@@ -103,16 +103,17 @@ def parse_gf_limit(data):
 
 
 def get_gf_codes():
-    """广发旗下人民币 QDII 代码(基金简称以"广发"开头)。
+    """广发旗下人民币 QDII 代码。
 
-    fundcode_search.js 不含管理人字段，故用 name LIKE '广发%' 筛选广发旗下；
-    广发基金公司的 QDII 均以"广发"命名。接口对非广发基金返回"查无信息"可自动过滤。
+    优先用 funds.manager(基金管理人, 来自 jbgk 页)精确筛选;
+    manager 未回填时回退 name LIKE '广发%'(fundcode_search.js 不含管理人)。
     """
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT code FROM funds "
             "WHERE is_qdii=1 AND currency='人民币' AND name NOT LIKE '%后端%' "
-            "AND name LIKE '广发%' ORDER BY code"
+            "AND (manager='广发基金' OR (manager IS NULL AND name LIKE '广发%')) "
+            "ORDER BY code"
         ).fetchall()
     return [r[0] for r in rows]
 

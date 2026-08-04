@@ -40,6 +40,14 @@ SOURCE_DISPLAY = {
     SOURCE_EFUNDS: "易方达官网(直销)",
 }
 
+# 基金管理人(公司简称, 来自 jbgk 页"基金管理人"字段) -> 官网直销数据源
+# 用于官网采集器按管理人精确筛选旗下基金, 替代 name LIKE 前缀匹配
+MANAGER_TO_SOURCE = {
+    "广发基金": SOURCE_GUANGFA,
+    "博时基金": SOURCE_BOSERA,
+    "易方达基金": SOURCE_EFUNDS,
+}
+
 # ---- HTTP ----
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")

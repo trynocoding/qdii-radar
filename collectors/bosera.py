@@ -84,12 +84,15 @@ def parse_bosera_desc(desc):
 
 
 def get_bosera_codes():
-    """博时旗下人民币 QDII 代码(基金简称以"博时"开头)"""
+    """博时旗下人民币 QDII 代码。
+
+    优先用 funds.manager 精确筛选; 未回填时回退 name LIKE '博时%'。"""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT code FROM funds "
             "WHERE is_qdii=1 AND currency='人民币' AND name NOT LIKE '%后端%' "
-            "AND name LIKE '博时%' ORDER BY code"
+            "AND (manager='博时基金' OR (manager IS NULL AND name LIKE '博时%')) "
+            "ORDER BY code"
         ).fetchall()
     return [r[0] for r in rows]
 

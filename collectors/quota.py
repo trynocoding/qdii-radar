@@ -105,6 +105,23 @@ def parse_trade_status(html):
     }
 
 
+def parse_manager(html):
+    """从 jbgk 页解析基金管理人(基金公司简称)。
+
+    注意区分"基金管理人"(公司)与"基金经理人"(个人基金经理)。
+    失败返回 None。
+    """
+    if not html:
+        return None
+    soup = BeautifulSoup(html, "lxml")
+    for th in soup.find_all("th"):
+        if th.get_text(strip=True) == "基金管理人":
+            td = th.find_next_sibling("td")
+            if td:
+                return td.get_text(strip=True)
+    return None
+
+
 def detect_anomaly(cur, code, source, new_limit):
     """检测限额突变：与上一条非空快照相比数量级跳变(>50倍)则标记异常。
     暂停<->恢复不算异常。返回 1=异常, 0=正常。"""
@@ -141,6 +158,7 @@ def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL)
             fail += 1
             log.warning("解析失败 %s", code)
         else:
+            manager = parse_manager(html)
             with get_conn() as conn:
                 cur = conn.cursor()
                 anomaly = detect_anomaly(cur, code, source, parsed["daily_limit_yuan"])
@@ -153,6 +171,11 @@ def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL)
                      parsed["daily_limit_yuan"], parsed["daily_limit_raw"],
                      parsed["raw_text"], now, anomaly),
                 )
+                if manager:
+                    cur.execute(
+                        "UPDATE funds SET manager=? WHERE code=?",
+                        (manager, code),
+                    )
             success += 1
         if i % 50 == 0:
             log.info("限额采集进度 %d/%d (成功%d 失败%d)", i, total, success, fail)

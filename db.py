@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS funds (
     is_qdii     INTEGER DEFAULT 0,         -- 是否 QDII/海外基金
     currency    TEXT,                      -- 币种: 人民币 / 非人民币(美元、港币现汇等)
     share_class TEXT,                      -- 份额类别: A/C/D/E/I/F/H/-(无标识)
+    manager     TEXT,                      -- 基金管理人(公司简称, 来自 jbgk 页)
     updated_at  TEXT                       -- 清单更新时间(ISO)
 );
 
@@ -53,6 +54,8 @@ def _migrate(conn):
         conn.execute("ALTER TABLE funds ADD COLUMN currency TEXT")
     if "share_class" not in cols:
         conn.execute("ALTER TABLE funds ADD COLUMN share_class TEXT")
+    if "manager" not in cols:
+        conn.execute("ALTER TABLE funds ADD COLUMN manager TEXT")
 
 
 def init_db():
