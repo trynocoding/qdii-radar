@@ -1,97 +1,249 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>QDII 基金额度查询</title>
+<!-- 防止主题闪烁：在 CSS 之前应用本地存储的主题 -->
+<script>
+  (function(){ try{ var t=localStorage.getItem('qdii-theme'); if(!t){ t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'; } document.documentElement.setAttribute('data-theme',t); }catch(e){} })();
+</script>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-         background: #f5f7fa; color: #333; padding: 20px; max-width: 1240px; margin: 0 auto; }
-  h1 { font-size: 22px; margin-bottom: 14px; color: #1a73e8; }
-  h1 .muted { font-size: 13px; color: #aaa; font-weight: normal; }
-  h2 { font-size: 15px; margin: 0 0 10px; color: #444; border-left: 3px solid #1a73e8; padding-left: 8px; }
-  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-  .stat { background: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); min-width: 140px; }
-  .stat .label { font-size: 12px; color: #888; }
-  .stat .value { font-size: 20px; font-weight: 600; color: #1a73e8; }
-  .stat .sub { font-size: 12px; color: #666; margin-top: 4px; line-height: 1.6; }
-  .panel { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.08); padding: 14px 16px; margin-bottom: 16px; }
-  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
-  input, select, button { padding: 7px 11px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; outline: none; }
-  input:focus, select:focus { border-color: #1a73e8; }
-  input[type=text] { flex: 1; min-width: 200px; }
-  button { background: #1a73e8; color: #fff; border: none; cursor: pointer; }
-  button:hover { background: #1557b0; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid #f0f0f0; }
-  th { background: #fafbfc; color: #666; font-weight: 600; font-size: 12px; }
-  tr.data-row:hover { background: #f5f7fa; cursor: pointer; }
-  .code { font-family: monospace; color: #1a73e8; }
-  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; white-space: nowrap; }
-  .tag-open { background: #e6f4ea; color: #137333; }
-  .tag-limit { background: #fef7e0; color: #b06000; }
-  .tag-pause { background: #fce8e6; color: #c5221f; }
-  .tag-nodata { background: #eee; color: #999; }
-  .cls { display: inline-block; min-width: 18px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; text-align: center; }
-  .cls-A { background: #e8f0fe; color: #1a73e8; }
-  .cls-C { background: #fef7e0; color: #b06000; }
-  .cls-other { background: #eee; color: #888; }
-  .limit-val { font-weight: 600; }
-  .anomaly { color: #c5221f; }
-  .gf-fill { color: #137333; font-weight: 600; }
-  .gf-diff { color: #b06000; }
-  .src-gf { color: #137333; font-size: 11px; }
-  .src-em { color: #1a73e8; font-size: 11px; }
-  .type { color: #888; font-size: 12px; }
-  .history-row td { background: #fafbfc; padding: 10px; }
-  .history table { font-size: 12px; }
-  .history th, .history td { padding: 4px 8px; }
-  .muted { color: #aaa; font-size: 11px; }
-  .arrow { color: #999; margin: 0 4px; }
-  .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media(max-width: 820px){ .cols-2 { grid-template-columns: 1fr; } }
+  /* ============ 主题变量 ============ */
+  :root, [data-theme="dark"]{
+    --bg:#080d1c; --bg-1:#0d1530; --bg-2:#080d1c;
+    --blob-1:rgba(79,140,255,.20); --blob-2:rgba(34,211,238,.13); --blob-3:rgba(168,85,247,.10);
+    --surface:rgba(20,28,50,.55); --surface-2:rgba(255,255,255,.035); --surface-solid:#121a30;
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.16);
+    --text:#e9eefb; --text-dim:#8b97b8; --text-faint:#586384;
+    --primary:#4f8cff; --primary-2:#22d3ee; --primary-glow:rgba(79,140,255,.40);
+    --green:#34d399; --green-bg:rgba(52,211,153,.12); --green-bd:rgba(52,211,153,.30);
+    --amber:#fbbf24; --amber-bg:rgba(251,191,36,.12); --amber-bd:rgba(251,191,36,.30);
+    --red:#f87171;  --red-bg:rgba(248,113,113,.12);  --red-bd:rgba(248,113,113,.32);
+    --violet:#a78bfa;
+    --shadow:0 10px 34px rgba(0,0,0,.42); --shadow-sm:0 2px 10px rgba(0,0,0,.30);
+    --header-bg:rgba(8,13,28,.72); --row-hover:rgba(79,140,255,.07);
+    --th-bg:rgba(255,255,255,.025);
+  }
+  [data-theme="light"]{
+    --bg:#eaeef7; --bg-1:#e2e9f5; --bg-2:#f3f6fc;
+    --blob-1:rgba(37,99,235,.10); --blob-2:rgba(14,165,233,.08); --blob-3:rgba(168,85,247,.06);
+    --surface:rgba(255,255,255,.74); --surface-2:rgba(255,255,255,.55); --surface-solid:#ffffff;
+    --border:rgba(15,23,42,.09); --border-strong:rgba(15,23,42,.16);
+    --text:#16213e; --text-dim:#56627f; --text-faint:#94a0bb;
+    --primary:#2563eb; --primary-2:#0891b2; --primary-glow:rgba(37,99,235,.25);
+    --green:#059669; --green-bg:rgba(5,150,105,.10);  --green-bd:rgba(5,150,105,.26);
+    --amber:#d97706; --amber-bg:rgba(217,119,6,.10);  --amber-bd:rgba(217,119,6,.26);
+    --red:#dc2626;  --red-bg:rgba(220,38,38,.08);    --red-bd:rgba(220,38,38,.26);
+    --violet:#7c3aed;
+    --shadow:0 10px 30px rgba(15,23,42,.08); --shadow-sm:0 2px 8px rgba(15,23,42,.06);
+    --header-bg:rgba(255,255,255,.72); --row-hover:rgba(37,99,235,.06);
+    --th-bg:rgba(15,23,42,.025);
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html{scroll-behavior:smooth;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:var(--bg);
+    background-image:
+      radial-gradient(900px circle at 0% -5%, var(--blob-1), transparent 45%),
+      radial-gradient(800px circle at 100% 0%, var(--blob-2), transparent 45%),
+      radial-gradient(700px circle at 50% 110%, var(--blob-3), transparent 50%),
+      linear-gradient(180deg, var(--bg-1), var(--bg-2));
+    background-attachment:fixed;
+    color:var(--text); line-height:1.5; padding:0 20px 60px; max-width:1280px; margin:0 auto;
+    -webkit-font-smoothing:antialiased; font-feature-settings:"tnum";
+  }
+  ::selection{background:var(--primary-glow); color:#fff;}
+  /* 滚动条 */
+  ::-webkit-scrollbar{width:10px;height:10px;}
+  ::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:8px;border:2px solid transparent;background-clip:padding-box;}
+  ::-webkit-scrollbar-thumb:hover{background:var(--primary);background-clip:padding-box;}
+
+  /* ============ 顶部导航 ============ */
+  .topbar{
+    position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:14px 4px;margin-bottom:22px;
+    background:var(--header-bg);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);
+    border-bottom:1px solid var(--border);
+  }
+  .brand{display:flex;align-items:baseline;gap:10px;min-width:0;}
+  .brand h1{font-size:20px;font-weight:700;letter-spacing:.3px;
+    background:linear-gradient(120deg,var(--primary),var(--primary-2));
+    -webkit-background-clip:text;background-clip:text;color:transparent;white-space:nowrap;}
+  .brand-sub{font-size:12px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .topbar-actions{display:flex;align-items:center;gap:10px;flex-shrink:0;}
+  .last-update{font-size:12px;color:var(--text-dim);padding:6px 11px;border:1px solid var(--border);border-radius:20px;white-space:nowrap;}
+  .icon-btn{
+    width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;
+    border:1px solid var(--border);border-radius:11px;background:var(--surface-2);color:var(--text);
+    cursor:pointer;font-size:16px;transition:all .25s;
+  }
+  .icon-btn:hover{border-color:var(--primary);color:var(--primary);transform:translateY(-1px);box-shadow:0 4px 14px var(--primary-glow);}
+
+  h2{font-size:14px;font-weight:600;margin:0 0 14px;color:var(--text);display:flex;align-items:center;gap:9px;}
+  h2::before{content:"";width:4px;height:15px;border-radius:3px;background:linear-gradient(180deg,var(--primary),var(--primary-2));}
+  h2 .hint{font-size:12px;font-weight:400;color:var(--text-faint);margin-left:2px;}
+
+  /* ============ 统计卡片 ============ */
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:22px;}
+  .stat{
+    position:relative;overflow:hidden;padding:16px 18px;border-radius:16px;
+    background:var(--surface);backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);
+    border:1px solid var(--border);box-shadow:var(--shadow-sm);
+    transition:transform .28s, box-shadow .28s, border-color .28s;
+  }
+  .stat:hover{transform:translateY(-3px);border-color:var(--border-strong);box-shadow:var(--shadow);}
+  .stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,var(--primary),var(--primary-2));opacity:.85;}
+  .stat .label{font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:6px;}
+  .stat .value{font-size:24px;font-weight:700;margin-top:6px;letter-spacing:.5px;
+    background:linear-gradient(120deg,var(--primary),var(--primary-2));-webkit-background-clip:text;background-clip:text;color:transparent;}
+  .stat .value.sm{font-size:15px;}
+  .stat .sub{font-size:12px;color:var(--text-dim);margin-top:7px;line-height:1.7;}
+  .stat .sub b{color:var(--text);font-weight:600;}
+
+  /* ============ 面板 ============ */
+  .panel{
+    background:var(--surface);backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);
+    border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);
+    padding:18px 20px;margin-bottom:20px;
+    animation:rise .5s cubic-bezier(.22,.61,.36,1) both;
+  }
+  @keyframes rise{from{opacity:0;transform:translateY(14px);}to{opacity:1;transform:none;}}
+  .panel:nth-child(1){animation-delay:.02s}.panel:nth-child(2){animation-delay:.06s}
+  .panel:nth-child(3){animation-delay:.10s}.panel:nth-child(4){animation-delay:.14s}
+  .panel:nth-child(5){animation-delay:.18s}.panel:nth-child(6){animation-delay:.22s}
+
+  /* ============ 工具栏 / 表单 ============ */
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;align-items:center;}
+  input,select{
+    padding:9px 13px;border:1px solid var(--border);border-radius:10px;font-size:13px;outline:none;
+    background:var(--surface-2);color:var(--text);transition:border-color .2s, box-shadow .2s;
+  }
+  input::placeholder{color:var(--text-faint);}
+  input:focus,select:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-glow);}
+  input[type=text]{flex:1;min-width:220px;}
+  select{cursor:pointer;}
+  select option{background:var(--surface-solid);color:var(--text);}
+  button.btn{
+    padding:9px 18px;border:none;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;color:#fff;
+    background:linear-gradient(135deg,var(--primary),var(--primary-2));
+    box-shadow:0 4px 14px var(--primary-glow);transition:transform .2s, box-shadow .2s, filter .2s;
+  }
+  button.btn:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 7px 20px var(--primary-glow);}
+  button.btn:active{transform:translateY(0);}
+
+  /* ============ 表格 ============ */
+  .table-wrap{overflow-x:auto;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{padding:9px 11px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap;}
+  th{background:var(--th-bg);color:var(--text-dim);font-weight:600;font-size:11.5px;letter-spacing:.4px;text-transform:uppercase;}
+  th:first-child{border-top-left-radius:8px;} th:last-child{border-top-right-radius:8px;}
+  tbody tr{transition:background .15s;}
+  tr.data-row{cursor:pointer;}
+  tr.data-row:hover{background:var(--row-hover);}
+  tr.data-row:hover td:first-child{box-shadow:inset 3px 0 0 var(--primary);}
+  .code{font-family:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;color:var(--primary);font-weight:600;}
+  .limit-val{font-weight:700;font-variant-numeric:tabular-nums;}
+  .type{color:var(--text-dim);font-size:12px;}
+  .muted{color:var(--text-faint);font-size:11px;}
+  .arrow{color:var(--text-faint);margin:0 5px;}
+
+  /* ============ 标签 ============ */
+  .tag{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11.5px;font-weight:600;white-space:nowrap;border:1px solid transparent;line-height:1.6;}
+  .tag-open{background:var(--green-bg);color:var(--green);border-color:var(--green-bd);}
+  .tag-limit{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-bd);}
+  .tag-pause{background:var(--red-bg);color:var(--red);border-color:var(--red-bd);}
+  .tag-nodata{background:var(--surface-2);color:var(--text-faint);border-color:var(--border);}
+  .cls{display:inline-block;min-width:20px;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:700;text-align:center;border:1px solid transparent;}
+  .cls-A{background:rgba(79,140,255,.14);color:var(--primary);border-color:rgba(79,140,255,.3);}
+  .cls-C{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-bd);}
+  .cls-other{background:var(--surface-2);color:var(--text-dim);border-color:var(--border);}
+  .anomaly{color:var(--red);}
+  .gf-fill{color:var(--green);font-weight:700;}
+  .gf-diff{color:var(--amber);font-weight:600;}
+  .src-gf{color:var(--green);font-size:11px;font-weight:600;}
+  .src-em{color:var(--primary);font-size:11px;font-weight:600;}
+
+  /* ============ 详情展开 ============ */
+  .history-row td{background:var(--surface-2);padding:14px 16px;border-bottom:1px solid var(--border-strong);}
+  .history{animation:rise .3s ease both;}
+  .history b{font-size:14px;}
+  .history .type{margin:0 6px;}
+  .history table{font-size:12px;margin-top:6px;}
+  .history th, .history td{padding:5px 9px;}
+
+  .cols-2{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+  .cols-2 .panel{margin-bottom:0;}
+
+  /* ============ 回到顶部 ============ */
+  #back-top{
+    position:fixed;right:24px;bottom:24px;width:44px;height:44px;border-radius:50%;border:1px solid var(--border-strong);
+    background:var(--surface-solid);color:var(--primary);font-size:20px;cursor:pointer;z-index:50;
+    box-shadow:var(--shadow);opacity:0;pointer-events:none;transition:opacity .3s, transform .3s;
+  }
+  #back-top.show{opacity:1;pointer-events:auto;}
+  #back-top:hover{transform:translateY(-3px);color:var(--primary-2);}
+
+  @media(max-width:820px){
+    .cols-2{grid-template-columns:1fr;}
+    .cols-2 .panel{margin-bottom:20px;}
+    .brand-sub{display:none;}
+    body{padding:0 14px 50px;}
+  }
 </style>
 </head>
 <body>
-<h1>🌍 QDII 基金额度查询 <span class="muted">自用 · 人民币份额 · 代销(天天基金)+官网(广发)双源校验 · 小时级更新</span></h1>
+
+<header class="topbar">
+  <div class="brand">
+    <h1>🌍 QDII 基金额度查询</h1>
+    <span class="brand-sub">自用 · 人民币份额 · 代销(天天基金)+官网直销双源校验 · 小时级更新</span>
+  </div>
+  <div class="topbar-actions">
+    <span class="last-update" id="last-update">加载中…</span>
+    <button class="icon-btn" id="theme-toggle" title="切换主题" aria-label="切换主题">🌙</button>
+  </div>
+</header>
+
 <div class="stats" id="stats"></div>
 
 <div class="panel">
-  <h2>📈 近期限额趋势（近7天有变化的基金 · 对数轴）</h2>
+  <h2>📈 近期限额趋势 <span class="hint">近7天有变化的基金 · 对数轴</span></h2>
   <div style="height:280px"><canvas id="trendChart"></canvas></div>
-  <div class="muted" id="trend-empty" style="display:none;padding:20px 0;text-align:center">暂无变化数据（需多次采集积累历史；暂停=0 与开放=无限额 不绘点）</div>
+  <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无变化数据（需多次采集积累历史；暂停=0 与开放=无限额 不绘点）</div>
 </div>
 
 <div class="panel">
-  <h2>🔥 可买额度 TOP（开放申购 / 高额度优先）</h2>
-  <table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
-  <tbody id="top-tbody"></tbody></table>
+  <h2>🔥 可买额度 TOP <span class="hint">开放申购 / 高额度优先</span></h2>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
+  <tbody id="top-tbody"></tbody></table></div>
 </div>
 
 <div class="cols-2">
   <div class="panel">
     <h2>⏱ 近期额度变化</h2>
-    <table><thead><tr><th>名称</th><th>份额</th><th>变化</th><th>时间</th></tr></thead>
-    <tbody id="changes-tbody"></tbody></table>
+    <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>变化</th><th>时间</th></tr></thead>
+    <tbody id="changes-tbody"></tbody></table></div>
   </div>
   <div class="panel">
     <h2>⚠️ 异常待复核</h2>
-    <table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
-    <tbody id="anomaly-tbody"></tbody></table>
+    <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
+    <tbody id="anomaly-tbody"></tbody></table></div>
   </div>
 </div>
 
 <div class="panel">
-  <h2>🔀 多源校验差异（官网直销 vs 代销，点击行查看对比）</h2>
-  <table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销(天天基金)</th><th>官网(广发直销)</th><th>说明</th></tr></thead>
-  <tbody id="cross-tbody"></tbody></table>
+  <h2>🔀 多源校验差异 <span class="hint">官网直销 vs 代销，点击行查看对比</span></h2>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销(天天基金)</th><th>官网直销</th><th>说明</th></tr></thead>
+  <tbody id="cross-tbody"></tbody></table></div>
 </div>
 
 <div class="panel">
-  <h2>🔍 全部 QDII 查询（仅人民币份额，点击行查看双源对比）</h2>
+  <h2>🔍 全部 QDII 查询 <span class="hint">仅人民币份额，点击行查看双源对比</span></h2>
   <div class="toolbar">
-    <input type="text" id="q" placeholder="按代码/名称/拼音搜索，如 纳斯达克 / 270042 / NSDQ">
+    <input type="text" id="q" placeholder="按代码 / 名称 / 拼音搜索，如 纳斯达克 / 270042 / NSDQ">
     <select id="share_class">
       <option value="">全部份额</option>
       <option value="A">A类</option>
@@ -110,16 +262,18 @@
     </select>
     <select id="sort">
       <option value="buyable">可买优先</option>
-      <option value="limit_desc">限额高->低</option>
-      <option value="limit_asc">限额低->高</option>
+      <option value="limit_desc">限额高→低</option>
+      <option value="limit_asc">限额低→高</option>
       <option value="code_asc">代码</option>
       <option value="name_asc">名称</option>
     </select>
-    <button onclick="search()">搜索</button>
+    <button class="btn" onclick="search()">搜索</button>
   </div>
-  <table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>单日限额</th><th>官网限额</th><th>采集时间</th></tr></thead>
-  <tbody id="list-tbody"></tbody></table>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>单日限额</th><th>官网限额</th><th>采集时间</th></tr></thead>
+  <tbody id="list-tbody"></tbody></table></div>
 </div>
+
+<button id="back-top" title="回到顶部" aria-label="回到顶部">↑</button>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <script>
@@ -150,7 +304,6 @@ function fmtGf(i){
   else if(s==='限大额') txt = i.gf_limit_raw || (i.gf_limit!=null? i.gf_limit+'元':'限大额');
   else txt = s;
   const srcTag = src? `<span class="src-gf">${src}</span> ` : '';
-  // 校验标记: 官网补全 / 官网额度更高 / 不一致
   if(i.subscribe_status==='限大额' && i.daily_limit_yuan==null && i.gf_limit!=null)
     return `${srcTag}<span class="gf-fill" title="官网补全(代销解析失败)">📌${txt}</span>`;
   if(i.subscribe_status==='限大额' && i.daily_limit_yuan!=null && i.gf_limit!=null && i.gf_limit>i.daily_limit_yuan)
@@ -169,7 +322,31 @@ function changeTag(ct){
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
 function esc(s){ return (s||'').replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
 
+/* ============ 主题与图表配色 ============ */
+function isDark(){ return document.documentElement.getAttribute('data-theme') !== 'light'; }
+function chartColors(){
+  return isDark()
+    ? { grid:'rgba(255,255,255,.06)', text:'#8b97b8', em:'#4f8cff', gf:'#34d399', red:'#f87171',
+        palette:['#4f8cff','#34d399','#fbbf24','#f87171','#a78bfa','#22d3ee','#f472b6','#94a3b8'] }
+    : { grid:'rgba(15,23,42,.07)', text:'#56627f', em:'#2563eb', gf:'#059669', red:'#dc2626',
+        palette:['#2563eb','#059669','#d97706','#dc2626','#7c3aed','#0891b2','#db2777','#475569'] };
+}
+function applyTheme(t){
+  document.documentElement.setAttribute('data-theme', t);
+  try{ localStorage.setItem('qdii-theme', t); }catch(e){}
+  const btn = document.getElementById('theme-toggle');
+  if(btn) btn.textContent = (t==='dark') ? '🌙' : '☀️';
+  // 重渲染图表以适配主题
+  if(typeof loadTrends==='function' && trendChart){ loadTrends(); }
+  if(detailChart && lastDetailHistory){ renderDetailChart(lastDetailHistory); }
+}
+document.getElementById('theme-toggle').addEventListener('click', ()=>{
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  applyTheme(cur==='dark' ? 'light' : 'dark');
+});
+
 let expandedCode = null;
+let lastDetailHistory = [];
 async function showDetail(code, tr){
   const exist = document.querySelector('.history-row');
   if (exist) exist.remove();
@@ -177,6 +354,7 @@ async function showDetail(code, tr){
   expandedCode = code;
   const r = await (await fetch(`/api/compare/${code}`)).json();
   if (r.error){ alert(r.error); expandedCode=null; return; }
+  lastDetailHistory = r.history || [];
   const latest = r.latest||{};
   const em = latest.eastmoney;
   let gf = null, gfKey = null;
@@ -187,8 +365,9 @@ async function showDetail(code, tr){
      <td>${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? x.daily_limit_yuan+'元':'-'))}</td>
      <td class="muted">${fmtTime(x.collected_at)}</td></tr>`
      : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">无数据</td></tr>`;
+  const srcName = (s)=> SOURCE_NAME[s] || s || '';
   const hist = (r.history||[]).map(h =>
-    `<tr><td class="${h.source==='guangfa'?'src-gf':'src-em'}">${h.source==='guangfa'?'官网':'代销'}</td>
+    `<tr><td class="${h.source==='eastmoney'?'src-em':'src-gf'}">${h.source==='eastmoney'?'代销':('官网·'+srcName(h.source))}</td>
      <td>${statusTag(h.subscribe_status)}</td>
      <td>${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? h.daily_limit_yuan+'元':'-'))}</td>
      <td class="muted">${fmtTime(h.collected_at)}</td>
@@ -200,47 +379,48 @@ async function showDetail(code, tr){
     <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
     <span class="tag ${vCls}" style="margin-left:8px">校验: ${r.verdict}</span>
-    <div style="height:220px;margin-top:8px"><canvas id="detailChart"></canvas></div>
-    <table style="margin-top:6px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
+    <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas></div>
+    <table style="margin-top:8px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
     <tbody>${srcRow('代销(天天基金)','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
-    <div class="muted" style="margin:6px 0 2px">历史记录(双源混合, 按时间倒序)</div>
+    <div class="muted" style="margin:8px 0 2px">历史记录(双源混合, 按时间倒序)</div>
     <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
     <tbody>${hist||'<tr><td colspan=5 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
   tr.parentNode.insertBefore(row, tr.nextSibling);
   renderDetailChart(r.history||[]);
 }
 
-const TREND_COLORS = ['#1a73e8','#137333','#b06000','#c5221f','#7b1fa2','#00838f','#e91e63','#5d4037'];
 let detailChart = null, trendChart = null;
 
 function renderDetailChart(history){
   if(detailChart){ detailChart.destroy(); detailChart=null; }
   const ctx = document.getElementById('detailChart');
   if(!ctx || !history || !history.length) return;
-  // 按时间正序；统一时间轴(所有不重复时间点), 每源按时间点对齐(缺失/暂停/开放置 null)
+  const C = chartColors();
   const sorted = [...history].sort((a,b)=> a.collected_at<b.collected_at?-1:1);
   const labels = [...new Set(sorted.map(h=>h.collected_at))].sort();
   const em = sorted.filter(h=>h.source==='eastmoney');
   const gf = sorted.filter(h=>h.source!=='eastmoney');
   const mkDataset = (arr,label,color)=> arr.length ? {
     label, data: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (!h||h.daily_limit_yuan===0||h.daily_limit_yuan==null)?null:h.daily_limit_yuan; }),
-    borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2,
+    borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
     pointRadius: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?6:3; }),
-    pointBackgroundColor: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?'#c5221f':color; }),
+    pointBackgroundColor: labels.map(t=>{ const h=arr.find(x=>x.collected_at===t); return (h&&h.is_anomaly)?C.red:color; }),
   } : null;
-  const datasets = [mkDataset(em,'代销(天天基金)','#1a73e8'), mkDataset(gf,'官网直销','#137333')].filter(Boolean);
+  const datasets = [mkDataset(em,'代销(天天基金)',C.em), mkDataset(gf,'官网直销',C.gf)].filter(Boolean);
   detailChart = new Chart(ctx, {
     type:'line',
     data:{ labels, datasets },
     options:{
       responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{labels:{font:{size:11},boxWidth:14}},
+      plugins:{ legend:{labels:{color:C.text,font:{size:11},boxWidth:14}},
         tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
           label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':(c.parsed.y+'元')}`}} },
       scales:{
-        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',font:{size:11}},
-           ticks:{callback:(v)=>v>=10000?(v/10000)+'万':v, font:{size:10}}},
-        x:{ticks:{font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}}}
+        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
+           ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
+           grid:{color:C.grid}},
+        x:{ticks:{color:C.text,font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}},
+           grid:{color:C.grid}}
       }
     }
   });
@@ -254,13 +434,14 @@ async function loadTrends(){
   if(!items.length){ if(empty) empty.style.display='block'; if(ctx) ctx.style.display='none'; return; }
   if(empty) empty.style.display='none';
   if(ctx) ctx.style.display='block';
+  const C = chartColors();
   const labels = [...new Set(items.flatMap(it=>it.points.map(p=>p.t)))].sort();
   const datasets = items.map((it,idx)=>{
-    const color = TREND_COLORS[idx%TREND_COLORS.length];
+    const color = C.palette[idx%C.palette.length];
     return {
       label: `${it.code} ${it.name.slice(0,10)}`,
       data: labels.map(t=>{ const p=it.points.find(x=>x.t===t); return (!p||p.limit===0||p.limit==null)?null:p.limit; }),
-      borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, pointRadius:3,
+      borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, pointRadius:3, borderWidth:2,
     };
   });
   if(trendChart){ trendChart.destroy(); trendChart=null; }
@@ -269,13 +450,15 @@ async function loadTrends(){
     data:{labels, datasets},
     options:{
       responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{display:true,position:'bottom',labels:{font:{size:10},boxWidth:12}},
+      plugins:{ legend:{display:true,position:'bottom',labels:{color:C.text,font:{size:10},boxWidth:12}},
         tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
           label:(c)=>`${c.dataset.label}: ${c.parsed.y==null?'-':(c.parsed.y+'元')}`}} },
       scales:{
-        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',font:{size:11}},
-           ticks:{callback:(v)=>v>=10000?(v/10000)+'万':v, font:{size:10}}},
-        x:{ticks:{font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}}}
+        y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
+           ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
+           grid:{color:C.grid}},
+        x:{ticks:{color:C.text,font:{size:9},maxRotation:0,callback:function(v){const l=this.getLabelForValue(v); return l?l.replace('T',' ').slice(5,10):'';}},
+           grid:{color:C.grid}}
       }
     }
   });
@@ -283,13 +466,15 @@ async function loadTrends(){
 
 async function loadStats(){
   const r = await (await fetch('/api/stats')).json();
-  const dist = (r.status_dist||[]).map(d => `${d.subscribe_status}:${d.c}`).join(' · ');
-  const cls = (r.share_class_dist||[]).map(d => `${d.share_class||'-'}:${d.c}`).join(' · ');
+  const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b>${d.c}`).join(' · ');
+  const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b>${d.c}`).join(' · ');
   document.getElementById('stats').innerHTML = `
-    <div class="stat"><div class="label">人民币QDII份额数</div><div class="value">${r.total_qdii}</div></div>
-    <div class="stat"><div class="label">最新采集</div><div class="value" style="font-size:14px">${fmtTime(r.latest_collect)}</div></div>
-    <div class="stat" style="min-width:240px"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
-    <div class="stat" style="min-width:240px"><div class="label">份额类别分布</div><div class="sub">${cls||'-'}</div></div>`;
+    <div class="stat"><div class="label">🧭 人民币 QDII 份额数</div><div class="value">${r.total_qdii}</div></div>
+    <div class="stat"><div class="label">🕒 最新采集</div><div class="value sm">${fmtTime(r.latest_collect)}</div></div>
+    <div class="stat"><div class="label">📊 状态分布</div><div class="sub">${dist||'-'}</div></div>
+    <div class="stat"><div class="label">🏷 份额类别分布</div><div class="sub">${cls||'-'}</div></div>`;
+  const lu = document.getElementById('last-update');
+  if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
 }
 
 async function loadDashboard(){
@@ -305,7 +490,7 @@ async function loadDashboard(){
     (r.recent_changes||[]).map(i => `<tr><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td>${changeTag(i.change_type)}<span class="muted">${i.prev_status||'-'}(${i.prev_limit??'-'})</span>
-          <span class="arrow">-></span> ${statusTag(i.cur_status)} ${i.cur_limit??'-'}</td>
+          <span class="arrow">→</span> ${statusTag(i.cur_status)} ${i.cur_limit??'-'}</td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
   document.getElementById('anomaly-tbody').innerHTML =
     (r.anomalies||[]).map(i => `<tr><td>${esc(i.name)}</td>
@@ -352,6 +537,15 @@ async function search(){
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
+
+/* 回到顶部 */
+const backTop = document.getElementById('back-top');
+window.addEventListener('scroll', ()=>{ backTop.classList.toggle('show', window.scrollY > 400); });
+backTop.addEventListener('click', ()=> window.scrollTo({top:0,behavior:'smooth'}));
+
+/* 初始化主题按钮图标 */
+(function(){ const t=document.documentElement.getAttribute('data-theme')||'dark'; const b=document.getElementById('theme-toggle'); if(b) b.textContent=(t==='dark')?'🌙':'☀️'; })();
+
 loadStats(); loadDashboard(); loadTrends(); search();
 </script>
 </body>

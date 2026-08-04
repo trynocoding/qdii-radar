@@ -13,3 +13,4 @@ data/*.db-journal
 .idea/
 .vscode/
 .claude/
+.codegraph/
