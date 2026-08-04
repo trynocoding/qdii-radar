@@ -15,18 +15,16 @@ import os
 import sys
 import re
 import json
-import time
 import logging
 from datetime import datetime
 
-import requests
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (  # noqa: E402
-    BOSERA_LIST_URL, UA, REQUEST_TIMEOUT, MAX_RETRY, SOURCE_BOSERA,
+    BOSERA_LIST_URL, SOURCE_BOSERA,
 )
 from db import get_conn  # noqa: E402
 from collectors.quota import detect_anomaly  # noqa: E402
+from collectors.http_utils import http_get  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -38,24 +36,19 @@ _AMOUNT_RE = re.compile(r"限额\s*([\d,]+(?:\.\d+)?)\s*(元|美元)")
 
 def fetch_bosera_list(session=None):
     """抓取博时基金列表页，返回 fundListJson 数组；失败返回 None"""
-    sess = session or requests
-    last_err = None
-    for i in range(MAX_RETRY + 1):
-        try:
-            r = sess.get(BOSERA_LIST_URL, headers={"User-Agent": UA},
-                         timeout=REQUEST_TIMEOUT)
-            r.raise_for_status()
-            r.encoding = "utf-8"  # 博时页面 UTF-8, 避免 requests 默认 latin-1 致中文乱码
-            m = _FUNDLIST_RE.search(r.text)
-            if m:
-                return json.loads(m.group(1))
-            last_err = "未找到 fundListJson"
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            if i < MAX_RETRY:
-                time.sleep(2)
-    log.warning("博时列表页抓取失败: %s", last_err)
-    return None
+    r = http_get(BOSERA_LIST_URL, session=session)
+    if r is None:
+        return None
+    r.encoding = "utf-8"  # 博时页面 UTF-8, 避免 requests 默认 latin-1 致中文乱码
+    m = _FUNDLIST_RE.search(r.text)
+    if not m:
+        log.warning("博时列表页未找到 fundListJson")
+        return None
+    try:
+        return json.loads(m.group(1))
+    except ValueError:  # JSONDecodeError
+        log.warning("博时 fundListJson 解析失败")
+        return None
 
 
 def parse_bosera_desc(desc):

@@ -23,11 +23,11 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (  # noqa: E402
-    GF_LIMIT_URL, UA, REQUEST_TIMEOUT, MAX_RETRY, GF_FETCH_INTERVAL,
-    UNIT_MULTIPLIER, SOURCE_GUANGFA,
+    GF_LIMIT_URL, GF_FETCH_INTERVAL, UNIT_MULTIPLIER, SOURCE_GUANGFA,
 )
 from db import get_conn  # noqa: E402
 from collectors.quota import detect_anomaly  # noqa: E402
+from collectors.http_utils import http_get  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -38,23 +38,14 @@ _GF_LIMIT_RE = re.compile(r"([\d,]+(?:\.\d+)?)\s*(亿元|万元|万|元|亿)?")
 def fetch_gf_limit(code, session=None):
     """调用广发官网限额接口，返回 dict；HTTP/解析失败返回 None"""
     url = GF_LIMIT_URL.format(code=code)
-    sess = session or requests
-    last_err = None
-    for i in range(MAX_RETRY + 1):
-        try:
-            r = sess.get(
-                url,
-                headers={"User-Agent": UA, "Referer": "https://www.gffunds.com.cn/"},
-                timeout=REQUEST_TIMEOUT,
-            )
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            if i < MAX_RETRY:
-                time.sleep(2)
-    log.warning("广发接口抓取失败 %s: %s", code, last_err)
-    return None
+    r = http_get(url, headers={"Referer": "https://www.gffunds.com.cn/"}, session=session)
+    if r is None:
+        return None
+    try:
+        return r.json()
+    except ValueError:  # JSONDecodeError
+        log.warning("广发响应非 JSON %s", code)
+        return None
 
 
 def parse_gf_limit(data):

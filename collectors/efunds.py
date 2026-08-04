@@ -29,11 +29,11 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (  # noqa: E402
-    EFUNDS_DATES_URL, EFUNDS_STATUS_URL, UA, REQUEST_TIMEOUT,
-    MAX_RETRY, UNIT_MULTIPLIER, SOURCE_EFUNDS,
+    EFUNDS_DATES_URL, EFUNDS_STATUS_URL, UNIT_MULTIPLIER, SOURCE_EFUNDS,
 )
 from db import get_conn  # noqa: E402
 from collectors.quota import detect_anomaly  # noqa: E402
+from collectors.http_utils import http_get  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -45,31 +45,28 @@ _DIRECT_CHANNEL = "网上直销"
 
 def fetch_efunds_status(code, session=None):
     """两步调用易方达接口, 返回状态 JSON dict; 失败或无数据返回 None"""
-    sess = session or requests
-    headers = {"User-Agent": UA}
-    last_err = None
-    for i in range(MAX_RETRY + 1):
-        try:
-            # 步骤1: 取最新交易日
-            r1 = sess.get(EFUNDS_DATES_URL.format(code=code), headers=headers,
-                          timeout=REQUEST_TIMEOUT)
-            r1.raise_for_status()
-            dates = (r1.json() or {}).get("data") or []
-            if not dates:
-                return None  # 非易方达代码或无交易数据
-            date = dates[-1]
-            # 步骤2: 取该日交易状态
-            r2 = sess.get(EFUNDS_STATUS_URL.format(code=code),
-                          params={"date": date}, headers=headers,
-                          timeout=REQUEST_TIMEOUT)
-            r2.raise_for_status()
-            return r2.json()
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            if i < MAX_RETRY:
-                time.sleep(2)
-    log.warning("易方达接口抓取失败 %s: %s", code, last_err)
-    return None
+    # 步骤1: 取最新交易日
+    r1 = http_get(EFUNDS_DATES_URL.format(code=code), session=session)
+    if r1 is None:
+        return None
+    try:
+        dates = (r1.json() or {}).get("data") or []
+    except ValueError:  # JSONDecodeError
+        log.warning("易方达 dates 响应非 JSON %s", code)
+        return None
+    if not dates:
+        return None  # 非易方达代码或无交易数据
+    date = dates[-1]
+    # 步骤2: 取该日交易状态
+    r2 = http_get(EFUNDS_STATUS_URL.format(code=code), params={"date": date},
+                  session=session)
+    if r2 is None:
+        return None
+    try:
+        return r2.json()
+    except ValueError:  # JSONDecodeError
+        log.warning("易方达 status 响应非 JSON %s", code)
+        return None
 
 
 def parse_efunds(data):

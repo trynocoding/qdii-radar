@@ -8,7 +8,7 @@ DB_PATH = DATA_DIR / "qdii-radar.db"
 
 # ---- 数据源：天天基金(代销) ----
 FUNDCODE_URL = "https://fund.eastmoney.com/js/fundcode_search.js"
-JBGK_URL = "http://fundf10.eastmoney.com/jbgk_{code}.html"
+JBGK_URL = "https://fundf10.eastmoney.com/jbgk_{code}.html"
 SOURCE_EASTMONEY = "eastmoney"
 
 # ---- 数据源：广发基金官网(直销) ----

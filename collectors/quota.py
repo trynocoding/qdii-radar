@@ -11,10 +11,10 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (  # noqa: E402
-    JBGK_URL, UA, REQUEST_TIMEOUT, QUOTA_FETCH_INTERVAL,
-    MAX_RETRY, SOURCE_EASTMONEY, UNIT_MULTIPLIER,
+    JBGK_URL, QUOTA_FETCH_INTERVAL, SOURCE_EASTMONEY, UNIT_MULTIPLIER,
 )
 from db import get_conn  # noqa: E402
+from collectors.http_utils import http_get  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -28,20 +28,11 @@ _LIMIT_RE = re.compile(
 def fetch_html(code, session=None):
     """抓取单只基金 jbgk 页 HTML，失败返回 None"""
     url = JBGK_URL.format(code=code)
-    sess = session or requests
-    last_err = None
-    for i in range(MAX_RETRY + 1):
-        try:
-            r = sess.get(url, headers={"User-Agent": UA}, timeout=REQUEST_TIMEOUT)
-            r.raise_for_status()
-            r.encoding = r.apparent_encoding or "utf-8"
-            return r.text
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            if i < MAX_RETRY:
-                time.sleep(2)
-    log.warning("抓取失败 %s: %s", code, last_err)
-    return None
+    r = http_get(url, session=session)
+    if r is None:
+        return None
+    r.encoding = r.apparent_encoding or "utf-8"
+    return r.text
 
 
 def parse_trade_status(html):
