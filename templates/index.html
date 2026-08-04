@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>QDII 基金额度查询</title>
+<title>QDII 基金额度监控</title>
 <!-- 防止主题闪烁：在 CSS 之前应用本地存储的主题 -->
 <script>
   (function(){ try{ var t=localStorage.getItem('qdii-theme'); if(!t){ t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'; } document.documentElement.setAttribute('data-theme',t); }catch(e){} })();
@@ -198,8 +198,7 @@
 
 <header class="topbar">
   <div class="brand">
-    <h1>🌍 QDII 基金额度查询</h1>
-    <span class="brand-sub">自用 · 人民币份额 · 代销(天天基金)+官网直销双源校验 · 小时级更新</span>
+    <h1>QDII 基金额度监控</h1>
   </div>
   <div class="topbar-actions">
     <span class="last-update" id="last-update">加载中…</span>
@@ -210,40 +209,40 @@
 <div class="stats" id="stats"></div>
 
 <div class="panel">
-  <h2>📈 近期限额趋势 <span class="hint">近7天有变化的基金 · 对数轴</span></h2>
+  <h2>近 7 日限额趋势</h2>
   <div style="height:280px"><canvas id="trendChart"></canvas></div>
-  <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无变化数据（需多次采集积累历史；暂停=0 与开放=无限额 不绘点）</div>
+  <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无限额变化数据</div>
 </div>
 
 <div class="panel">
-  <h2>🔥 可买额度 TOP <span class="hint">开放申购 / 高额度优先</span></h2>
+  <h2>可买额度</h2>
   <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
   <tbody id="top-tbody"></tbody></table></div>
 </div>
 
 <div class="cols-2">
   <div class="panel">
-    <h2>⏱ 近期额度变化</h2>
+    <h2>额度变化</h2>
     <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>变化</th><th>时间</th></tr></thead>
     <tbody id="changes-tbody"></tbody></table></div>
   </div>
   <div class="panel">
-    <h2>⚠️ 异常待复核</h2>
+    <h2>异常待复核</h2>
     <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
     <tbody id="anomaly-tbody"></tbody></table></div>
   </div>
 </div>
 
 <div class="panel">
-  <h2>🔀 多源校验差异 <span class="hint">官网直销 vs 代销，点击行查看对比</span></h2>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销(天天基金)</th><th>官网直销</th><th>说明</th></tr></thead>
+  <h2>渠道额度差异</h2>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销限额</th><th>直销限额</th><th>说明</th></tr></thead>
   <tbody id="cross-tbody"></tbody></table></div>
 </div>
 
 <div class="panel">
-  <h2>🔍 全部 QDII 查询 <span class="hint">仅人民币份额，点击行查看双源对比</span></h2>
+  <h2>基金检索</h2>
   <div class="toolbar">
-    <input type="text" id="q" placeholder="按代码 / 名称 / 拼音搜索，如 纳斯达克 / 270042 / NSDQ">
+    <input type="text" id="q" placeholder="搜索代码 / 名称 / 拼音">
     <select id="share_class">
       <option value="">全部份额</option>
       <option value="A">A类</option>
@@ -262,10 +261,10 @@
     </select>
     <select id="sort">
       <option value="buyable">可买优先</option>
-      <option value="limit_desc">限额高→低</option>
-      <option value="limit_asc">限额低→高</option>
-      <option value="code_asc">代码</option>
-      <option value="name_asc">名称</option>
+      <option value="limit_desc">限额 高→低</option>
+      <option value="limit_asc">限额 低→高</option>
+      <option value="code_asc">按代码</option>
+      <option value="name_asc">按名称</option>
     </select>
     <button class="btn" onclick="search()">搜索</button>
   </div>
@@ -359,7 +358,7 @@ async function showDetail(code, tr){
   const em = latest.eastmoney;
   let gf = null, gfKey = null;
   for(const k in latest){ if(k!=='eastmoney'){ gf = latest[k]; gfKey = k; break; } }
-  const gfLabel = '官网(' + (SOURCE_NAME[gfKey]||gfKey||'') + '直销)';
+  const gfLabel = (SOURCE_NAME[gfKey]||gfKey||'') + '（直销）';
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
      <td>${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? x.daily_limit_yuan+'元':'-'))}</td>
@@ -381,8 +380,8 @@ async function showDetail(code, tr){
     <span class="tag ${vCls}" style="margin-left:8px">校验: ${r.verdict}</span>
     <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas></div>
     <table style="margin-top:8px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
-    <tbody>${srcRow('代销(天天基金)','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
-    <div class="muted" style="margin:8px 0 2px">历史记录(双源混合, 按时间倒序)</div>
+    <tbody>${srcRow('天天基金（代销）','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
+    <div class="muted" style="margin:8px 0 2px">历史记录</div>
     <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
     <tbody>${hist||'<tr><td colspan=5 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
   tr.parentNode.insertBefore(row, tr.nextSibling);
@@ -469,10 +468,10 @@ async function loadStats(){
   const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b>${d.c}`).join(' · ');
   const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b>${d.c}`).join(' · ');
   document.getElementById('stats').innerHTML = `
-    <div class="stat"><div class="label">🧭 人民币 QDII 份额数</div><div class="value">${r.total_qdii}</div></div>
-    <div class="stat"><div class="label">🕒 最新采集</div><div class="value sm">${fmtTime(r.latest_collect)}</div></div>
-    <div class="stat"><div class="label">📊 状态分布</div><div class="sub">${dist||'-'}</div></div>
-    <div class="stat"><div class="label">🏷 份额类别分布</div><div class="sub">${cls||'-'}</div></div>`;
+    <div class="stat"><div class="label">QDII 份额数</div><div class="value">${r.total_qdii}</div></div>
+    <div class="stat"><div class="label">最新采集</div><div class="value sm">${fmtTime(r.latest_collect)}</div></div>
+    <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
+    <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div></div>`;
   const lu = document.getElementById('last-update');
   if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
 }
@@ -485,7 +484,7 @@ async function loadDashboard(){
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无</td></tr>';
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
   document.getElementById('changes-tbody').innerHTML =
     (r.recent_changes||[]).map(i => `<tr><td>${esc(i.name)}</td>
       <td>${clsTag(i.share_class)}</td>
@@ -497,7 +496,7 @@ async function loadDashboard(){
       <td>${clsTag(i.share_class)}</td>
       <td>${statusTag(i.subscribe_status)}</td>
       <td>${fmtLimit(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">无异常 🎉</td></tr>';
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">暂无异常</td></tr>';
   document.getElementById('cross-tbody').innerHTML =
     (r.cross_check||[]).map(i => {
       let note = '';
@@ -514,7 +513,7 @@ async function loadDashboard(){
         <td>${statusTag(i.em_status)} <span class="muted">${emTxt}</span></td>
         <td>${src?`<span class="src-gf">${src}</span> `:''}${statusTag(i.gf_status)} <span class="muted">${gfTxt}</span></td>
         <td>${note}</td></tr>`;
-    }).join('') || '<tr><td colspan=6 class="muted">双源全部一致 🎉</td></tr>';
+    }).join('') || '<tr><td colspan=6 class="muted">各渠道额度一致</td></tr>';
 }
 
 async function search(){
@@ -533,7 +532,7 @@ async function search(){
       <td>${statusTag(i.subscribe_status)}</td>
       <td class="limit-val">${fmtLimit(i)}</td>
       <td>${fmtGf(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">无结果</td></tr>';
+      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=8 class="muted">暂无结果</td></tr>';
 }
 
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
