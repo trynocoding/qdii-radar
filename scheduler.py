@@ -24,41 +24,66 @@ def is_trade_time():
     return datetime.now(BJT).hour in TRADE_HOURS
 
 
-def job_fund_list():
-    log.info("开始更新基金清单...")
-    started = datetime.now(BJT).isoformat(timespec="seconds")
-    try:
-        total, qdii = collect_fund_list()
-        status = "ok"
-        msg = f"共{total}只, QDII {qdii}只"
-    except Exception as e:  # noqa: BLE001
-        log.exception("基金清单更新失败")
-        total = qdii = 0
-        status, msg = "fail", str(e)
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
+def _log_collect(task, status, total, success, fail, started, finished, message=""):
+    """统一写采集运行记录。
+
+    所有采集入口(scheduler job 与 run_once CLI)均走此函数,避免 collect_log
+    仅由 job 写入、手工 run_once 不留记录的盲区。
+    """
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
             "VALUES (?,?,?,?,?,?,?,?)",
-            ("fund_list", status, total, qdii, 0, started, finished, msg))
+            (task, status, total, success, fail, started, finished, message))
+
+
+def _run_task(task, total, collect_fn, label):
+    """执行一次限额采集并写 collect_log。
+
+    collect_fn: 无参可调用,返回 (success, fail)。total 仅用于记录(部分采集器
+    内部自取 codes,此处 total 取自候选数)。返回 (success, fail)。
+    """
+    started = datetime.now(BJT).isoformat(timespec="seconds")
+    log.info("开始%s, 共 %d 只", label, total)
+    status, s, f, msg = "ok", 0, 0, ""
+    try:
+        s, f = collect_fn()
+        status = "ok" if f == 0 else "partial"
+    except Exception as e:  # noqa: BLE001
+        log.exception("%s失败", label)
+        status, msg = "fail", str(e)
+    finished = datetime.now(BJT).isoformat(timespec="seconds")
+    _log_collect(task, status, total, s, f, started, finished, msg)
+    log.info("%s完成: 成功%d 失败%d", label, s, f)
+    return s, f
+
+
+def _run_fund_list():
+    """执行基金清单更新并写 collect_log。返回 (total, qdii)。"""
+    started = datetime.now(BJT).isoformat(timespec="seconds")
+    log.info("开始更新基金清单...")
+    status, total, qdii, msg = "ok", 0, 0, ""
+    try:
+        total, qdii = collect_fund_list()
+        msg = f"共{total}只, QDII {qdii}只"
+    except Exception as e:  # noqa: BLE001
+        log.exception("基金清单更新失败")
+        status, msg = "fail", str(e)
+    finished = datetime.now(BJT).isoformat(timespec="seconds")
+    _log_collect("fund_list", status, total, qdii, 0, started, finished, msg)
+    return total, qdii
+
+
+def job_fund_list():
+    _run_fund_list()
 
 
 def job_quota():
     if not is_trade_time():
         log.info("非交易时段, 跳过限额采集")
         return
-    started = datetime.now(BJT).isoformat(timespec="seconds")
     codes = get_qdii_codes()
-    log.info("开始限额采集, 共 %d 只", len(codes))
-    s, f = collect_quota(codes)
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
-    status = "ok" if f == 0 else "partial"
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            ("quota", status, len(codes), s, f, started, finished, ""))
-    log.info("限额采集完成: 成功%d 失败%d", s, f)
+    _run_task("quota", len(codes), lambda: collect_quota(codes), "限额采集")
 
 
 def job_quota_gf():
@@ -66,18 +91,8 @@ def job_quota_gf():
     if not is_trade_time():
         log.info("非交易时段, 跳过广发限额采集")
         return
-    started = datetime.now(BJT).isoformat(timespec="seconds")
     codes = get_gf_codes()
-    log.info("开始广发限额采集, 共 %d 只", len(codes))
-    s, f = collect_gf(codes)
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
-    status = "ok" if f == 0 else "partial"
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            ("quota_gf", status, len(codes), s, f, started, finished, ""))
-    log.info("广发限额采集完成: 成功%d 失败%d", s, f)
+    _run_task("quota_gf", len(codes), lambda: collect_gf(codes), "广发限额采集")
 
 
 def job_quota_bosera():
@@ -85,18 +100,8 @@ def job_quota_bosera():
     if not is_trade_time():
         log.info("非交易时段, 跳过博时限额采集")
         return
-    started = datetime.now(BJT).isoformat(timespec="seconds")
     codes = get_bosera_codes()
-    log.info("开始博时限额采集, 共 %d 只", len(codes))
-    s, f = collect_bosera()
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
-    status = "ok" if f == 0 else "partial"
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            ("quota_bosera", status, len(codes), s, f, started, finished, ""))
-    log.info("博时限额采集完成: 成功%d 失败%d", s, f)
+    _run_task("quota_bosera", len(codes), lambda: collect_bosera(), "博时限额采集")
 
 
 def job_quota_efunds():
@@ -104,18 +109,8 @@ def job_quota_efunds():
     if not is_trade_time():
         log.info("非交易时段, 跳过易方达限额采集")
         return
-    started = datetime.now(BJT).isoformat(timespec="seconds")
     codes = get_efunds_codes()
-    log.info("开始易方达限额采集, 共 %d 只", len(codes))
-    s, f = collect_efunds()
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
-    status = "ok" if f == 0 else "partial"
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            ("quota_efunds", status, len(codes), s, f, started, finished, ""))
-    log.info("易方达限额采集完成: 成功%d 失败%d", s, f)
+    _run_task("quota_efunds", len(codes), lambda: collect_efunds(), "易方达限额采集")
 
 
 def start_scheduler():
@@ -144,7 +139,7 @@ def run_once_quota(limit=None):
     codes = get_qdii_codes()
     if limit:
         codes = codes[:limit]
-    s, f = collect_quota(codes)
+    s, f = _run_task("quota", len(codes), lambda: collect_quota(codes), "限额采集")
     print(f"限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
     return s, f
 
@@ -153,27 +148,27 @@ def run_once_quota_gf(limit=None):
     codes = get_gf_codes()
     if limit:
         codes = codes[:limit]
-    s, f = collect_gf(codes)
+    s, f = _run_task("quota_gf", len(codes), lambda: collect_gf(codes), "广发限额采集")
     print(f"广发限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
     return s, f
 
 
 def run_once_quota_bosera():
     codes = get_bosera_codes()
-    s, f = collect_bosera()
+    s, f = _run_task("quota_bosera", len(codes), lambda: collect_bosera(), "博时限额采集")
     print(f"博时限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
     return s, f
 
 
 def run_once_quota_efunds():
     codes = get_efunds_codes()
-    s, f = collect_efunds()
+    s, f = _run_task("quota_efunds", len(codes), lambda: collect_efunds(), "易方达限额采集")
     print(f"易方达限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
     return s, f
 
 
 def run_once_fund_list():
-    total, qdii = collect_fund_list()
+    total, qdii = _run_fund_list()
     print(f"基金清单更新: 共{total}只, QDII {qdii}只")
 
 

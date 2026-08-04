@@ -480,9 +480,12 @@ async function loadStats(){
   const r = await (await fetch('/api/stats')).json();
   const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b> ${d.c}`).join(' · ');
   const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
-  // 各源时效:展示名 + 覆盖数 + 最近成功时间
-  const srcList = (r.sources||[]).map(s =>
-    `<div>${esc(s.display_name)} <b>${s.count}</b> · <span class="muted">${fmtTime(s.latest)}</span></div>`).join('');
+  // 各源时效:展示名 + 覆盖数 + 最近成功时间 + 最近一轮采集成功/失败数
+  const srcList = (r.sources||[]).map(s => {
+    const run = s.last_run;
+    const runTxt = run ? (run.fail > 0 ? ` · <span style="color:var(--red);font-weight:600">失败${run.fail}</span>` : ` · <span style="color:var(--green)">成功${run.success}</span>`) : '';
+    return `<div>${esc(s.display_name)} <b>${s.count}</b> · <span class="muted">${fmtTime(s.latest)}</span>${runTxt}</div>`;
+  }).join('');
   // 主源(代销)若滞后于其他源,提示用户主列表数据非最新
   const srcLatest = (r.sources||[]).map(s=>s.latest).filter(Boolean).sort().pop();
   const lag = srcLatest && r.latest_collect && srcLatest > r.latest_collect;

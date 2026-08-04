@@ -8,13 +8,24 @@ from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from db import get_conn
-from config import SOURCE_EASTMONEY, SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS, TREND_TOP
+from config import (
+    SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
+    SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS, TREND_TOP,
+)
 
 app = FastAPI(title="QDII 额度雷达")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # 仅查询人民币、非后端份额(用户只要人民币能直接购买的)
 _RMB_FILTER = "f.currency='人民币' AND f.name NOT LIKE '%后端%'"
+
+# collect_log.task -> quota_snapshots.source 映射(采集任务名 -> 数据源标识)
+_TASK_TO_SOURCE = {
+    "quota": SOURCE_EASTMONEY,
+    "quota_gf": SOURCE_GUANGFA,
+    "quota_bosera": SOURCE_BOSERA,
+    "quota_efunds": SOURCE_EFUNDS,
+}
 
 # 按申购状态排序权重：开放申购 > 限大额 > 无数据 > 暂停 > 未知
 _STATUS_ORDER = """
@@ -343,6 +354,10 @@ def stats():
         src_rows = conn.execute(
             "SELECT source, COUNT(DISTINCT fund_code) AS count, MAX(collected_at) AS latest "
             "FROM quota_snapshots GROUP BY source ORDER BY latest DESC").fetchall()
+        # 各源最近一次采集运行记录(成功/失败数),取每个 task 的最新一条
+        run_rows = conn.execute(
+            "SELECT task, status, success, fail, finished_at FROM collect_log cl "
+            "WHERE id = (SELECT MAX(id) FROM collect_log WHERE task = cl.task)").fetchall()
         dist = conn.execute(
             f"SELECT q.subscribe_status, COUNT(*) AS c "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
@@ -354,9 +369,19 @@ def stats():
             f"SELECT f.share_class, COUNT(*) AS c FROM funds f "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY f.share_class ORDER BY c DESC"
         ).fetchall()
-    sources = [{"source": r["source"],
-                "display_name": SOURCE_DISPLAY.get(r["source"], r["source"]),
-                "count": r["count"], "latest": r["latest"]} for r in src_rows]
+    run_by_source = {_TASK_TO_SOURCE.get(r["task"]): r for r in run_rows}
+    sources = []
+    for r in src_rows:
+        run = run_by_source.get(r["source"])
+        sources.append({
+            "source": r["source"],
+            "display_name": SOURCE_DISPLAY.get(r["source"], r["source"]),
+            "count": r["count"],
+            "latest": r["latest"],
+            "last_run": ({"status": run["status"], "success": run["success"],
+                          "fail": run["fail"], "finished_at": run["finished_at"]}
+                         if run else None),
+        })
     return {
         "total_qdii": total_qdii,
         "latest_collect": latest,
