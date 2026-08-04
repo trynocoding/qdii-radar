@@ -17,6 +17,19 @@ SOURCE_EASTMONEY = "eastmoney"
 GF_LIMIT_URL = "https://www.gffunds.com.cn/api/v1/funds/fund-person-limit.shtml?fundcode={code}"
 SOURCE_GUANGFA = "guangfa"
 
+# ---- 数据源：博时基金官网(直销, 批量列表模式) ----
+# 列表页内嵌 window.fundListJson 全量数组(含 limitLargeDesc 限额字段)，一次请求批量获取，
+# 本地过滤博时旗下 QDII。比逐只接口更高效。
+BOSERA_LIST_URL = "https://www.bosera.com/fund/index.html"
+SOURCE_BOSERA = "bosera"
+
+# ---- 数据源：易方达基金官网(直销, 两步式日期驱动) ----
+# 分渠道返回限额(非直销机构=代销, 网上直销/直销中心=官网直销), 取网上直销渠道作官网额度。
+# 两步调用: 先 /dates 取最新交易日, 再查该日交易状态。limit 字段带"万元"单位。
+EFUNDS_DATES_URL = "https://api.efunds.com.cn/xcowch/front/fund/tradestatus/{code}/dates"
+EFUNDS_STATUS_URL = "https://api.efunds.com.cn/xcowch/front/fund/tradestatus/{code}"
+SOURCE_EFUNDS = "yifangda"
+
 # ---- HTTP ----
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")

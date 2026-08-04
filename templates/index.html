@@ -132,20 +132,25 @@ function fmtLimit(i){
   if(s==='限大额') return i.daily_limit_raw || (i.daily_limit_yuan? i.daily_limit_yuan+'元':'限大额');
   return s;
 }
+const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
 function fmtGf(i){
   if(!i || !i.gf_status) return '<span class="muted">-</span>';
   const s = i.gf_status;
+  const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
   let txt;
   if(s==='开放申购') txt = '开放';
   else if(s==='无数据') txt = '无';
   else if(s==='限大额') txt = i.gf_limit_raw || (i.gf_limit!=null? i.gf_limit+'元':'限大额');
   else txt = s;
-  // 校验标记: 代销限大额缺数值而官网补全 / 两源不一致
+  const srcTag = src? `<span class="src-gf">${src}</span> ` : '';
+  // 校验标记: 官网补全 / 官网额度更高 / 不一致
   if(i.subscribe_status==='限大额' && i.daily_limit_yuan==null && i.gf_limit!=null)
-    return `<span class="gf-fill" title="官网补全(代销解析失败)">📌${txt}</span>`;
+    return `${srcTag}<span class="gf-fill" title="官网补全(代销解析失败)">📌${txt}</span>`;
+  if(i.subscribe_status==='限大额' && i.daily_limit_yuan!=null && i.gf_limit!=null && i.gf_limit>i.daily_limit_yuan)
+    return `${srcTag}<span class="gf-fill" title="官网额度更高">▲${txt}</span>`;
   if(i.subscribe_status && s && (i.subscribe_status!==s || i.daily_limit_yuan!==i.gf_limit))
-    return `<span class="gf-diff" title="官网与代销不一致">⚠${txt}</span>`;
-  return txt;
+    return `${srcTag}<span class="gf-diff" title="官网与代销不一致">⚠${txt}</span>`;
+  return `${srcTag}${txt}`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
@@ -159,7 +164,11 @@ async function showDetail(code, tr){
   expandedCode = code;
   const r = await (await fetch(`/api/compare/${code}`)).json();
   if (r.error){ alert(r.error); expandedCode=null; return; }
-  const em = (r.latest||{}).eastmoney, gf = (r.latest||{}).guangfa;
+  const latest = r.latest||{};
+  const em = latest.eastmoney;
+  let gf = null, gfKey = null;
+  for(const k in latest){ if(k!=='eastmoney'){ gf = latest[k]; gfKey = k; break; } }
+  const gfLabel = '官网(' + (SOURCE_NAME[gfKey]||gfKey||'') + '直销)';
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
      <td>${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? x.daily_limit_yuan+'元':'-'))}</td>
@@ -179,7 +188,7 @@ async function showDetail(code, tr){
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
     <span class="tag ${vCls}" style="margin-left:8px">校验: ${r.verdict}</span>
     <table style="margin-top:6px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
-    <tbody>${srcRow('代销(天天基金)','src-em',em)}${srcRow('官网(广发直销)','src-gf',gf)}</tbody></table>
+    <tbody>${srcRow('代销(天天基金)','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
     <div class="muted" style="margin:6px 0 2px">历史记录(双源混合, 按时间倒序)</div>
     <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th></th></tr></thead>
     <tbody>${hist||'<tr><td colspan=5 class="muted">无历史</td></tr>'}</tbody></table></div></td>`;
@@ -221,7 +230,9 @@ async function loadDashboard(){
   document.getElementById('cross-tbody').innerHTML =
     (r.cross_check||[]).map(i => {
       let note = '';
+      const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
       if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null) note='<span class="gf-fill">📌 官网补全</span>';
+      else if(i.em_status==='限大额' && i.em_limit!=null && i.gf_limit!=null && i.gf_limit>i.em_limit) note='<span class="gf-fill">▲ 官网额度更高</span>';
       else if(i.gf_status==='无数据') note='<span class="muted">官网未覆盖</span>';
       else note='<span class="gf-diff">数值/状态差异</span>';
       const emTxt = i.em_limit!=null ? (i.em_limit===0?'':i.em_limit+'元') : '';
@@ -230,7 +241,7 @@ async function loadDashboard(){
         <td class="code">${i.code}</td><td>${esc(i.name)}</td>
         <td>${clsTag(i.share_class)}</td>
         <td>${statusTag(i.em_status)} <span class="muted">${emTxt}</span></td>
-        <td>${statusTag(i.gf_status)} <span class="muted">${gfTxt}</span></td>
+        <td>${src?`<span class="src-gf">${src}</span> `:''}${statusTag(i.gf_status)} <span class="muted">${gfTxt}</span></td>
         <td>${note}</td></tr>`;
     }).join('') || '<tr><td colspan=6 class="muted">双源全部一致 🎉</td></tr>';
 }

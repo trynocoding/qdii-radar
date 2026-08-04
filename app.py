@@ -7,7 +7,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from db import get_conn
-from config import SOURCE_EASTMONEY, SOURCE_GUANGFA
+from config import SOURCE_EASTMONEY
 
 app = FastAPI(title="QDII 额度查询")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -43,24 +43,35 @@ def _latest_join(source, alias="q"):
     )
 
 
+def _direct_join(alias="gf"):
+    """JOIN 最新官网直销源快照(非代销源, 取最新一条)。
+    一只基金只属一家公司, 故仅一个官网源; 自动覆盖所有已接入官网源(广发/博时/...)。"""
+    return (
+        f"LEFT JOIN quota_snapshots {alias} "
+        f"ON {alias}.fund_code=f.code AND {alias}.source!='eastmoney' "
+        f"AND {alias}.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
+        f"WHERE fund_code=f.code AND source!='eastmoney')"
+    )
+
+
 @app.get("/api/qdii")
 def list_qdii(q: str = Query(default=""),
               status: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
               limit: int = Query(default=400)):
-    """QDII 基金列表(仅人民币非后端份额) + 最新额度(代销 + 广发官网校验源)。"""
+    """QDII 基金列表(仅人民币非后端份额) + 最新额度(代销 + 官网直销校验源)。"""
     sql = (
         "SELECT f.code, f.name, f.type, f.currency, f.share_class, "
         "q.subscribe_status, q.daily_limit_yuan, q.daily_limit_raw, "
         "q.collected_at, q.is_anomaly, "
-        "gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
-        "gf.daily_limit_raw AS gf_limit_raw "
+        "gf.source AS gf_source, gf.subscribe_status AS gf_status, "
+        "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw "
         f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-        f"{_latest_join(SOURCE_GUANGFA, 'gf')} "
+        f"{_direct_join('gf')} "
         f"WHERE f.is_qdii=1 AND {_RMB_FILTER}"
     )
-    params = [SOURCE_EASTMONEY, SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_GUANGFA]
+    params = [SOURCE_EASTMONEY, SOURCE_EASTMONEY]
     if q:
         sql += " AND (f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
         kw = f"%{q}%"
@@ -127,14 +138,21 @@ def compare_sources(code: str):
     for r in rows:
         by_source.setdefault(r["source"], []).append(dict(r))
     latest = {src: hist[0] for src, hist in by_source.items() if hist}
-    # 校验结论: 一致 / 官网补全代销缺失 / 状态差异 / 仅单源
-    em, gf = latest.get(SOURCE_EASTMONEY), latest.get(SOURCE_GUANGFA)
+    # 校验结论: 一致 / 官网补全 / 官网额度更高 / 代销额度更高 / 状态差异 / 仅单源
+    em = latest.get(SOURCE_EASTMONEY)
+    gf, gf_src = None, None
+    for src, snap in latest.items():
+        if src != SOURCE_EASTMONEY:
+            gf, gf_src = snap, src
+            break
     if em and gf:
         em_v, gf_v = em["daily_limit_yuan"], gf["daily_limit_yuan"]
         if em["subscribe_status"] == gf["subscribe_status"] and em_v == gf_v:
             verdict = "一致"
         elif em["subscribe_status"] == gf["subscribe_status"] == "限大额" and em_v is None and gf_v is not None:
             verdict = "官网补全(代销解析失败)"
+        elif em["subscribe_status"] == gf["subscribe_status"] == "限大额" and em_v is not None and gf_v is not None:
+            verdict = f"官网额度更高({gf_src})" if gf_v > em_v else f"代销额度更高({gf_src})"
         else:
             verdict = "状态/数值差异"
     else:
@@ -184,20 +202,20 @@ def dashboard():
             "ORDER BY q.collected_at DESC LIMIT 30"
         ).fetchall()
 
-        # 多源校验差异: 广发官网 vs 代销 不一致(数值或状态), 仅广发有数据的
+        # 多源校验差异: 官网直销 vs 代销 不一致(数值或状态), 仅官网有数据的
         cross = conn.execute(
             f"SELECT f.code, f.name, f.share_class, "
             f"q.subscribe_status AS em_status, q.daily_limit_yuan AS em_limit, "
-            f"gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
+            f"gf.source AS gf_source, gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
             f"gf.daily_limit_raw AS gf_limit_raw, q.collected_at "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-            f"{_latest_join(SOURCE_GUANGFA, 'gf')} "
+            f"{_direct_join('gf')} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"AND gf.subscribe_status IS NOT NULL "
             f"AND (q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
             f"     OR q.subscribe_status IS NOT gf.subscribe_status) "
             f"ORDER BY f.code LIMIT 50",
-            (SOURCE_EASTMONEY, SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_GUANGFA),
+            (SOURCE_EASTMONEY, SOURCE_EASTMONEY),
         ).fetchall()
     return {
         "top_buyable": [dict(r) for r in top],
