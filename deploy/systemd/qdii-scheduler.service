@@ -12,6 +12,8 @@ User=qdii
 Group=qdii
 WorkingDirectory=/opt/qdii-radar
 Environment=PYTHONUNBUFFERED=1
+# 可选性能参数文件；不存在时使用应用内默认值。
+EnvironmentFile=-/etc/qdii-radar.env
 ExecStart=/opt/qdii-radar/.venv/bin/python scheduler.py serve
 Restart=on-failure
 RestartSec=5s

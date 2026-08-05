@@ -1,6 +1,36 @@
 """QDII 额度雷达 - 全局配置"""
+import math
 import os
 from pathlib import Path
+
+
+def _env_int(name, default, *, minimum=None):
+    """读取整数环境变量，并在启动阶段拒绝无效配置。"""
+    raw = os.getenv(name)
+    try:
+        value = default if raw is None else int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} 必须是整数，当前值: {raw!r}") from exc
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{name} 必须 >= {minimum}，当前值: {value}")
+    return value
+
+
+def _env_float(name, default, *, minimum_exclusive=None):
+    """读取浮点环境变量，并在启动阶段拒绝无效配置。"""
+    raw = os.getenv(name)
+    try:
+        value = default if raw is None else float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} 必须是数字，当前值: {raw!r}") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"{name} 必须是有限数字，当前值: {raw!r}")
+    if minimum_exclusive is not None and value <= minimum_exclusive:
+        raise ValueError(
+            f"{name} 必须 > {minimum_exclusive}，当前值: {value}"
+        )
+    return value
+
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("QDII_DATA_DIR", BASE_DIR / "data"))
@@ -64,6 +94,10 @@ REQUEST_TIMEOUT = 20
 # 单只基金限额采集间隔(秒)，控制对源站压力。
 # 场外人民币 QDII 数量随清单变化；2 秒间隔可控制源站压力。
 QUOTA_FETCH_INTERVAL = 2
+# 天天基金并发采集参数。并发仅用于 HTTP 抓取/解析，SQLite 仍由主线程写入。
+QDII_CONCURRENCY = _env_int("QDII_CONCURRENCY", 4, minimum=1)
+QDII_RATE_LIMIT = _env_float("QDII_RATE_LIMIT", 4.0, minimum_exclusive=0)
+QDII_DB_BATCH_SIZE = _env_int("QDII_DB_BATCH_SIZE", 50, minimum=1)
 # 广发官网接口轻量，间隔 1s 即可；广发旗下 QDII 约 30 只，一轮 < 1 分钟。
 GF_FETCH_INTERVAL = 1
 # 单批采集失败重试次数

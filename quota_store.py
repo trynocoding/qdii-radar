@@ -62,68 +62,102 @@ def _anomaly(previous, new_limit):
     return int(ratio > 50)
 
 
+def _save_observation_with_conn(
+        conn, code, source, parsed, *, run_id=None, observed_at=None,
+        channel=None, investor_type="individual", operation="subscription"):
+    """使用调用方事务保存一次观测，保持单条与批量路径语义一致。"""
+    if not parsed or parsed.get("subscribe_status") not in VALID_STATUSES:
+        raise ValueError("无效的额度解析结果")
+    channel = channel or source_channel(source)
+    quality = _quality(parsed)
+    observed_at = observed_at or now_bjt()
+    key = (code, source, channel, investor_type, operation)
+
+    previous = conn.execute(
+        "SELECT * FROM quota_current WHERE fund_code=? AND source=? AND channel=? "
+        "AND investor_type=? AND operation=?",
+        key,
+    ).fetchone()
+
+    if quality == "no_data":
+        return "no_data"
+    if (quality == "partial" and previous
+            and previous["subscribe_status"] == "限大额"
+            and previous["daily_limit_yuan"] is not None):
+        # 页面临时省略金额时只刷新失败批次，不把精确额度降级为空。
+        return "no_data"
+
+    anomaly = _anomaly(previous, parsed.get("daily_limit_yuan"))
+    semantic_changed = (
+        previous is None
+        or previous["subscribe_status"] != parsed.get("subscribe_status")
+        or previous["daily_limit_yuan"] != parsed.get("daily_limit_yuan")
+        or previous["daily_limit_raw"] != parsed.get("daily_limit_raw")
+    )
+    values = (
+        parsed.get("subscribe_status"), parsed.get("daily_limit_yuan"),
+        parsed.get("daily_limit_raw"), parsed.get("raw_text"), observed_at,
+        run_id, quality, anomaly,
+    )
+    conn.execute(
+        "INSERT INTO quota_current "
+        "(fund_code,source,channel,investor_type,operation,subscribe_status,"
+        "daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(fund_code,source,channel,investor_type,operation) DO UPDATE SET "
+        "subscribe_status=excluded.subscribe_status,daily_limit_yuan=excluded.daily_limit_yuan,"
+        "daily_limit_raw=excluded.daily_limit_raw,raw_text=excluded.raw_text,"
+        "observed_at=excluded.observed_at,run_id=excluded.run_id,quality=excluded.quality,"
+        "is_anomaly=excluded.is_anomaly",
+        key + values,
+    )
+    if semantic_changed:
+        conn.execute(
+            "INSERT INTO quota_snapshots "
+            "(fund_code,source,subscribe_status,daily_limit_yuan,daily_limit_raw,raw_text,"
+            "collected_at,is_anomaly,run_id,channel,investor_type,operation,observed_at,quality) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (code, source, parsed.get("subscribe_status"),
+             parsed.get("daily_limit_yuan"), parsed.get("daily_limit_raw"),
+             parsed.get("raw_text"), observed_at, anomaly, run_id, channel,
+             investor_type, operation, observed_at, quality),
+        )
+    return "no_data" if quality == "partial" else "success"
+
+
 def save_observation(code, source, parsed, *, run_id=None, channel=None,
-                     investor_type="individual", operation="subscription"):
+                     investor_type="individual",
+                     operation="subscription"):
     """保存一次可追溯观测并刷新当前状态。
 
     返回 ``success`` 或 ``no_data``。无数据/未知不会覆盖最后可信状态；
     “限大额但金额缺失”也不会覆盖已有的精确金额。
     """
-    if not parsed or parsed.get("subscribe_status") not in VALID_STATUSES:
-        raise ValueError("无效的额度解析结果")
-    channel = channel or source_channel(source)
-    quality = _quality(parsed)
-    observed_at = now_bjt()
-    key = (code, source, channel, investor_type, operation)
-
     with get_conn() as conn:
-        previous = conn.execute(
-            "SELECT * FROM quota_current WHERE fund_code=? AND source=? AND channel=? "
-            "AND investor_type=? AND operation=?",
-            key,
-        ).fetchone()
+        return _save_observation_with_conn(
+            conn, code, source, parsed, run_id=run_id,
+            channel=channel, investor_type=investor_type,
+            operation=operation,
+        )
 
-        if quality == "no_data":
-            return "no_data"
-        if (quality == "partial" and previous
-                and previous["subscribe_status"] == "限大额"
-                and previous["daily_limit_yuan"] is not None):
-            # 页面临时省略金额时只刷新失败批次，不把精确额度降级为空。
-            return "no_data"
 
-        anomaly = _anomaly(previous, parsed.get("daily_limit_yuan"))
-        semantic_changed = (
-            previous is None
-            or previous["subscribe_status"] != parsed.get("subscribe_status")
-            or previous["daily_limit_yuan"] != parsed.get("daily_limit_yuan")
-            or previous["daily_limit_raw"] != parsed.get("daily_limit_raw")
-        )
-        values = (
-            parsed.get("subscribe_status"), parsed.get("daily_limit_yuan"),
-            parsed.get("daily_limit_raw"), parsed.get("raw_text"), observed_at,
-            run_id, quality, anomaly,
-        )
-        conn.execute(
-            "INSERT INTO quota_current "
-            "(fund_code,source,channel,investor_type,operation,subscribe_status,"
-            "daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
-            "ON CONFLICT(fund_code,source,channel,investor_type,operation) DO UPDATE SET "
-            "subscribe_status=excluded.subscribe_status,daily_limit_yuan=excluded.daily_limit_yuan,"
-            "daily_limit_raw=excluded.daily_limit_raw,raw_text=excluded.raw_text,"
-            "observed_at=excluded.observed_at,run_id=excluded.run_id,quality=excluded.quality,"
-            "is_anomaly=excluded.is_anomaly",
-            key + values,
-        )
-        if semantic_changed:
-            conn.execute(
-                "INSERT INTO quota_snapshots "
-                "(fund_code,source,subscribe_status,daily_limit_yuan,daily_limit_raw,raw_text,"
-                "collected_at,is_anomaly,run_id,channel,investor_type,operation,observed_at,quality) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (code, source, parsed.get("subscribe_status"),
-                 parsed.get("daily_limit_yuan"), parsed.get("daily_limit_raw"),
-                 parsed.get("raw_text"), observed_at, anomaly, run_id, channel,
-                 investor_type, operation, observed_at, quality),
+def save_observations_batch(observations, source, *, run_id=None,
+                            channel=None, investor_type="individual",
+                            operation="subscription"):
+    """在一个小事务内保存观测和 manager，返回与输入同序的结果。"""
+    outcomes = []
+    with get_conn() as conn:
+        for item in observations:
+            outcome = _save_observation_with_conn(
+                conn, item.code, source, item.parsed, run_id=run_id,
+                observed_at=item.observed_at, channel=channel,
+                investor_type=investor_type, operation=operation,
             )
-    return "no_data" if quality == "partial" else "success"
+            if item.manager:
+                conn.execute(
+                    "UPDATE funds SET manager=? WHERE code=? "
+                    "AND (manager IS NULL OR manager != ?)",
+                    (item.manager, item.code, item.manager),
+                )
+            outcomes.append(outcome)
+    return outcomes

@@ -18,6 +18,20 @@ python scheduler.py quota --limit 20
 
 确认结果后再运行完整 `quota`。官方公告可用 `python scheduler.py announcements --limit 20` 小批验证。
 
+### 2 核 2G 采集参数
+
+天天基金采集默认使用 4 个 HTTP worker、聚合 4 req/s，并由主线程每 50 条结果提交一个 SQLite 事务：
+
+```dotenv
+QDII_CONCURRENCY=4
+QDII_RATE_LIMIT=4.0
+QDII_DB_BATCH_SIZE=50
+```
+
+请求速率是所有 worker、两个页面和重试请求共享的总上限，不是每线程上限。建议先保持默认值观察至少 3 个完整采集轮次；确认无持续 429、超时或资源压力后，只把 `QDII_RATE_LIMIT` 调到 `5.0` 继续验证，不要同时提高线程数和速率。
+
+需要回退时设置 `QDII_CONCURRENCY=1`。串行路径恢复逐只抓取和基金间 2 秒等待；环境变量修改后必须重启 scheduler 才生效。
+
 ## 方案一：systemd（推荐）
 
 ```bash
@@ -43,6 +57,17 @@ journalctl -u qdii-scheduler -f
 systemctl list-timers qdii-backup.timer
 ```
 
+systemd 的 scheduler 会可选读取 `/etc/qdii-radar.env`。如需覆盖默认采集参数：
+
+```bash
+sudoedit /etc/qdii-radar.env
+sudo chmod 0644 /etc/qdii-radar.env
+sudo systemctl restart qdii-scheduler
+journalctl -u qdii-scheduler -f
+```
+
+文件内容使用上方三个 `KEY=value` 配置即可。参数非法时 scheduler 会启动失败并在日志中给出对应变量名，避免静默使用危险配置。回到默认值可删除对应行后重启服务。
+
 更新时重新运行安装脚本即可。它排除现有数据库、WAL/SHM 文件，不会用代码目录中的空库覆盖运行数据。
 
 ## 方案二：Docker Compose
@@ -52,6 +77,9 @@ systemctl list-timers qdii-backup.timer
 ```dotenv
 QDII_DOMAIN=qdii.example.com
 QDII_PASSWORD_HASH='$2a$14$replace_with_caddy_hash'
+QDII_CONCURRENCY=4
+QDII_RATE_LIMIT=4.0
+QDII_DB_BATCH_SIZE=50
 ```
 
 随后执行：
@@ -64,6 +92,8 @@ docker compose up -d --build
 docker compose ps
 docker compose logs -f scheduler
 ```
+
+修改采集参数后执行 `docker compose up -d scheduler` 重新创建 scheduler 容器。串行回退时将 `.env` 中的 `QDII_CONCURRENCY` 改为 `1` 后执行同一命令。
 
 Compose 不映射 Web 的 8000 端口，Web 和 scheduler 使用非 root、只读根文件系统，并各自带健康检查。bcrypt 哈希必须像上例一样使用单引号，避免 `$` 被插值；用 `docker compose config` 检查时不要把输出贴到工单或聊天中。
 

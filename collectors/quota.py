@@ -1,21 +1,23 @@
 """天天基金采集器：组合产品页渠道可售状态与 F10 申购规则。"""
+import logging
 import os
 import re
 import sys
+import threading
 import time
-import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 
 import requests
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (  # noqa: E402
-    FUND_PAGE_URL, JBGK_URL, QUOTA_FETCH_INTERVAL, SOURCE_EASTMONEY,
-    UNIT_MULTIPLIER,
+    FUND_PAGE_URL, JBGK_URL, QDII_CONCURRENCY, QDII_DB_BATCH_SIZE,
+    QDII_RATE_LIMIT, QUOTA_FETCH_INTERVAL, SOURCE_EASTMONEY, UNIT_MULTIPLIER,
 )
-from db import get_conn  # noqa: E402
-from collectors.http_utils import http_get  # noqa: E402
-from quota_store import save_observation  # noqa: E402
+from collectors.http_utils import RequestRateLimiter, http_get  # noqa: E402
+from quota_store import now_bjt, save_observations_batch  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -26,19 +28,22 @@ _LIMIT_RE = re.compile(
 )
 
 
-def fetch_html(code, session=None):
+def fetch_html(code, session=None, rate_limiter=None):
     """抓取单只基金 jbgk 页 HTML，失败返回 None"""
     url = JBGK_URL.format(code=code)
-    r = http_get(url, session=session)
+    r = http_get(url, session=session, rate_limiter=rate_limiter)
     if r is None:
         return None
     r.encoding = r.apparent_encoding or "utf-8"
     return r.text
 
 
-def fetch_fund_page(code, session=None):
+def fetch_fund_page(code, session=None, rate_limiter=None):
     """抓取天天基金产品页；该页的 fundIsSale 表示该渠道是否销售。"""
-    r = http_get(FUND_PAGE_URL.format(code=code), session=session)
+    r = http_get(
+        FUND_PAGE_URL.format(code=code), session=session,
+        rate_limiter=rate_limiter,
+    )
     if r is None:
         return None
     r.encoding = r.apparent_encoding or "utf-8"
@@ -170,36 +175,196 @@ def parse_manager(html):
     return None
 
 
-def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL,
-                  run_id=None):
-    """采集个人场外申购额度。返回 (success, no_data, fail)。"""
+@dataclass(frozen=True)
+class FetchResult:
+    """worker 返回的小型结构化结果，不跨线程传递页面内容。"""
+
+    code: str
+    parsed: dict | None
+    manager: str | None
+    observed_at: str
+    error: str | None = None
+
+
+class _ThreadSessions:
+    """为每个 worker 延迟创建独立 Session，并统一关闭。"""
+
+    def __init__(self, session_factory=None):
+        self._local = threading.local()
+        self._session_factory = session_factory or requests.Session
+        self._lock = threading.Lock()
+        self._sessions = []
+
+    def get(self):
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = self._session_factory()
+            self._local.session = session
+            with self._lock:
+                self._sessions.append(session)
+        return session
+
+    def close_all(self):
+        with self._lock:
+            sessions = list(self._sessions)
+            self._sessions.clear()
+        for session in sessions:
+            session.close()
+
+
+def _fetch_one(code, sessions, rate_limiter):
+    """抓取并解析单只基金；数据库写入由调用线程统一完成。"""
+    session = sessions.get()
+    html = fetch_html(code, session, rate_limiter)
+    sale_html = fetch_fund_page(code, session, rate_limiter)
+    rule = parse_trade_status(html) if html else None
+    parsed = apply_sale_status(rule, parse_sale_status(sale_html))
+    if parsed is None:
+        return FetchResult(
+            code, None, None, now_bjt(),
+            error="规则或渠道可售状态解析失败",
+        )
+    manager = parse_manager(html)
+    return FetchResult(code, parsed, manager, now_bjt())
+
+
+def _count_outcomes(outcomes):
+    no_data = sum(outcome == "no_data" for outcome in outcomes)
+    return len(outcomes) - no_data, no_data
+
+
+def _collect_quota_serial(codes, source, interval, run_id):
+    """串行回退路径，保留逐只抓取顺序和基金间隔。"""
     session = requests.Session()
-    total = len(codes)
     success = no_data = fail = 0
-    for i, code in enumerate(codes, 1):
-        html = fetch_html(code, session)
-        sale_html = fetch_fund_page(code, session)
-        rule = parse_trade_status(html) if html else None
-        parsed = apply_sale_status(rule, parse_sale_status(sale_html))
-        if parsed is None:
-            fail += 1
-            log.warning("规则或渠道可售状态解析失败 %s", code)
-        else:
-            manager = parse_manager(html)
-            outcome = save_observation(code, source, parsed, run_id=run_id)
-            if outcome == "no_data":
-                no_data += 1
+    try:
+        for i, code in enumerate(codes, 1):
+            try:
+                html = fetch_html(code, session)
+                sale_html = fetch_fund_page(code, session)
+                rule = parse_trade_status(html) if html else None
+                parsed = apply_sale_status(rule, parse_sale_status(sale_html))
+                manager = parse_manager(html) if parsed is not None else None
+            except Exception:  # noqa: BLE001
+                fail += 1
+                log.exception("单只基金抓取或解析异常 %s", code)
             else:
-                success += 1
-            if manager:
-                with get_conn() as conn:
-                    conn.execute("UPDATE funds SET manager=? WHERE code=?", (manager, code))
-        if i % 50 == 0:
-            log.info("限额采集进度 %d/%d (成功%d 无数据%d 失败%d)",
-                     i, total, success, no_data, fail)
-        if i < total and interval:
-            time.sleep(interval)
-    session.close()
+                if parsed is None:
+                    fail += 1
+                    log.warning("规则或渠道可售状态解析失败 %s", code)
+                else:
+                    result = FetchResult(
+                        code, parsed, manager, now_bjt(),
+                    )
+                    outcomes = save_observations_batch(
+                        [result], source, run_id=run_id,
+                    )
+                    saved, incomplete = _count_outcomes(outcomes)
+                    success += saved
+                    no_data += incomplete
+            if i % 50 == 0:
+                log.info(
+                    "限额采集进度 %d/%d (成功%d 无数据%d 失败%d)",
+                    i, len(codes), success, no_data, fail,
+                )
+            if i < len(codes) and interval:
+                time.sleep(interval)
+    finally:
+        session.close()
+    return success, no_data, fail
+
+
+def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL,
+                  run_id=None, *, concurrency=None, rate_limit=None,
+                  batch_size=None):
+    """采集个人场外申购额度。返回 (success, no_data, fail)。"""
+    concurrency = QDII_CONCURRENCY if concurrency is None else concurrency
+    rate_limit = QDII_RATE_LIMIT if rate_limit is None else rate_limit
+    batch_size = QDII_DB_BATCH_SIZE if batch_size is None else batch_size
+    if batch_size < 1:
+        raise ValueError("batch_size 必须大于 0")
+
+    total = len(codes)
+    started = time.perf_counter()
+    if concurrency <= 1:
+        result = _collect_quota_serial(codes, source, interval, run_id)
+        log.info(
+            "限额串行采集汇总: 总数%d 成功%d 无数据%d 失败%d 耗时%.1fs",
+            total, *result, time.perf_counter() - started,
+        )
+        return result
+    if rate_limit <= 0:
+        raise ValueError("rate_limit 必须大于 0")
+
+    log.info(
+        "限额并发采集配置: 总数%d worker=%d rate=%.2f req/s batch=%d",
+        total, concurrency, rate_limit, batch_size,
+    )
+    limiter = RequestRateLimiter(rate_limit)
+    sessions = _ThreadSessions()
+    executor = ThreadPoolExecutor(
+        max_workers=concurrency, thread_name_prefix="quota-fetch",
+    )
+    success = no_data = fail = 0
+    completed = 0
+    pending_writes = []
+    try:
+        futures = {
+            executor.submit(_fetch_one, code, sessions, limiter): code
+            for code in codes
+        }
+        for future in as_completed(futures):
+            code = futures[future]
+            completed += 1
+            try:
+                result = future.result()
+            except Exception:  # noqa: BLE001
+                fail += 1
+                log.exception("单只基金抓取或解析异常 %s", code)
+            else:
+                if result.parsed is None:
+                    fail += 1
+                    log.warning("%s %s", result.error, code)
+                else:
+                    pending_writes.append(result)
+
+            if len(pending_writes) >= batch_size:
+                outcomes = save_observations_batch(
+                    pending_writes, source, run_id=run_id,
+                )
+                saved, incomplete = _count_outcomes(outcomes)
+                success += saved
+                no_data += incomplete
+                pending_writes.clear()
+
+            if completed % 50 == 0:
+                log.info(
+                    "限额采集进度 %d/%d (成功%d 无数据%d 失败%d 待写%d)",
+                    completed, total, success, no_data, fail,
+                    len(pending_writes),
+                )
+
+        if pending_writes:
+            outcomes = save_observations_batch(
+                pending_writes, source, run_id=run_id,
+            )
+            saved, incomplete = _count_outcomes(outcomes)
+            success += saved
+            no_data += incomplete
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+        sessions.close_all()
+
+    if success + no_data + fail != total:
+        raise RuntimeError("限额采集计数不完整")
+    stats = limiter.snapshot()
+    log.info(
+        "限额并发采集汇总: 总数%d 成功%d 无数据%d 失败%d "
+        "HTTP尝试%d 重试%d 429数%d worker=%d rate=%.2f batch=%d 耗时%.1fs",
+        total, success, no_data, fail, stats["attempts"], stats["retries"],
+        stats["http_429"], concurrency, rate_limit, batch_size,
+        time.perf_counter() - started,
+    )
     return success, no_data, fail
 
 

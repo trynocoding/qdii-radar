@@ -74,6 +74,9 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
+      - QDII_CONCURRENCY=${QDII_CONCURRENCY:-4}
+      - QDII_RATE_LIMIT=${QDII_RATE_LIMIT:-4.0}
+      - QDII_DB_BATCH_SIZE=${QDII_DB_BATCH_SIZE:-50}
     restart: unless-stopped
     user: "1000"
     read_only: true
