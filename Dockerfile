@@ -26,6 +26,9 @@ COPY app.py analytics.py config.py db.py quota_store.py scheduler.py ./
 COPY collectors/ ./collectors/
 COPY templates/ ./templates/
 COPY scripts/ ./scripts/
+# GeoIP 地域库(DBIP/GeoLite2 兼容 MMDB): 只读静态资源, 打入镜像便于部署;
+# 文件不进 Git(见 geoip/.gitignore), 缺失时地域降级为"未知", 不影响 PV/UV。
+COPY geoip/ /app/geoip/
 
 # data 目录由 compose 挂载卷持久化，此处仅占位
 RUN mkdir -p data \
