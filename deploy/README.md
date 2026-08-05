@@ -1,6 +1,6 @@
 # QDII 额度雷达部署指南
 
-生产环境运行 Web 与调度器两个进程，共享单机 SQLite。推荐一台靠近数据源的 Linux 主机；Web 不应直接暴露，公网入口统一经过 Caddy HTTPS 与 Basic Auth。
+生产环境运行 Web 与调度器两个进程，共享单机 SQLite。推荐一台靠近数据源的 Linux 主机；公网入口统一经过 Caddy HTTPS。普通基金页面公开，应用单独认证 `/analytics` 和 `/api/analytics/summary`。
 
 ## 通用准备
 
@@ -42,10 +42,9 @@ sudo ./deploy/systemd/install.sh /opt/qdii-radar
 
 配置 Caddy：
 
-1. 运行 `caddy hash-password`，按提示输入访问密码并保存输出哈希；不要把明文密码写入配置或命令历史。
-2. 将模板复制为 `/etc/caddy/qdii-radar.Caddyfile`，在主 `/etc/caddy/Caddyfile` 中加入 `import /etc/caddy/qdii-radar.Caddyfile`。
-3. 创建 root 可写的 Caddy 环境文件，设置 `QDII_DOMAIN` 和 `QDII_PASSWORD_HASH`；通过 Caddy systemd drop-in 的 `EnvironmentFile=` 加载它，并限制文件权限。
-4. 执行 `sudo systemctl daemon-reload && sudo systemctl restart caddy`，再检查 `journalctl -u caddy`。
+1. 将模板复制为 `/etc/caddy/qdii-radar.Caddyfile`，在主 `/etc/caddy/Caddyfile` 中加入 `import /etc/caddy/qdii-radar.Caddyfile`。
+2. 创建 root 可写的 Caddy 环境文件并设置 `QDII_DOMAIN`；通过 Caddy systemd drop-in 的 `EnvironmentFile=` 加载它。
+3. 执行 `sudo systemctl daemon-reload && sudo systemctl restart caddy`，再检查 `journalctl -u caddy`。
 
 常用检查：
 
@@ -61,12 +60,19 @@ systemd 的 scheduler 会可选读取 `/etc/qdii-radar.env`。如需覆盖默认
 
 ```bash
 sudoedit /etc/qdii-radar.env
-sudo chmod 0644 /etc/qdii-radar.env
+sudo chmod 0600 /etc/qdii-radar.env
 sudo systemctl restart qdii-scheduler
 journalctl -u qdii-scheduler -f
 ```
 
-文件内容使用上方三个 `KEY=value` 配置即可。参数非法时 scheduler 会启动失败并在日志中给出对应变量名，避免静默使用危险配置。回到默认值可删除对应行后重启服务。
+文件必须设置管理认证；缺少密码时普通页面仍可用，但管理接口会失败关闭并返回 503：
+
+```dotenv
+QDII_ADMIN_USERNAME=qdii
+QDII_ADMIN_PASSWORD=<高强度随机密码>
+```
+
+采集参数非法时 scheduler 会启动失败并在日志中给出对应变量名。回到采集默认值可删除对应采集参数后重启服务。
 
 Web 与 scheduler 都读取该文件。启用第一方访问统计时，使用至少 32 字节的随机密钥，并将合法取得的 GeoLite2 City MMDB 放到只允许管理员更新、`qdii` 可读的位置：
 
@@ -85,11 +91,12 @@ ANALYTICS_AGGREGATE_RETENTION_DAYS=365
 
 ## 方案二：Docker Compose
 
-生成 Caddy 密码哈希并写入仅管理员可读的 `.env`：
+创建仅管理员可读的 `.env`，其中管理密码由应用用于保护访问统计页面：
 
 ```dotenv
 QDII_DOMAIN=qdii.example.com
-QDII_PASSWORD_HASH='$2a$14$replace_with_caddy_hash'
+QDII_ADMIN_USERNAME=qdii
+QDII_ADMIN_PASSWORD=<高强度随机密码>
 QDII_CONCURRENCY=4
 QDII_RATE_LIMIT=4.0
 QDII_DB_BATCH_SIZE=50
@@ -114,7 +121,7 @@ docker compose logs -f scheduler
 
 将合法取得的 GeoLite2 City 数据库保存为 `data/GeoLite2-City.mmdb`，确保容器内 UID 1000 可读。访问统计页为 `/analytics`，隐私说明为 `/privacy`。正式公开运营前应在隐私说明中补充处理者名称和联系方式。
 
-Compose 不映射 Web 的 8000 端口，Web 和 scheduler 使用非 root、只读根文件系统，并各自带健康检查。bcrypt 哈希必须像上例一样使用单引号，避免 `$` 被插值；用 `docker compose config` 检查时不要把输出贴到工单或聊天中。
+Compose 不映射 Web 的 8000 端口，Web 和 scheduler 使用非 root、只读根文件系统，并各自带健康检查。不要把包含管理密码的 `docker compose config` 输出贴到工单或聊天中。
 
 ## 备份与恢复
 

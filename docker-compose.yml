@@ -15,7 +15,6 @@ services:
       - "443:443"  # HTTPS
     environment:
       - QDII_DOMAIN=${QDII_DOMAIN:-localhost}
-      - QDII_PASSWORD_HASH=${QDII_PASSWORD_HASH:?请先用 caddy hash-password 生成密码哈希}
       - TZ=Asia/Shanghai
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -51,7 +50,9 @@ services:
       - QDII_WEB_THREADS=${QDII_WEB_THREADS:-12}
       - QDII_API_RATE_LIMIT=${QDII_API_RATE_LIMIT:-300}
       - QDII_CACHE_MAX_ENTRIES=${QDII_CACHE_MAX_ENTRIES:-512}
-      - QDII_CACHE_VISIBILITY=${QDII_CACHE_VISIBILITY:-private}
+      - QDII_CACHE_VISIBILITY=${QDII_CACHE_VISIBILITY:-public}
+      - QDII_ADMIN_USERNAME=${QDII_ADMIN_USERNAME:-qdii}
+      - QDII_ADMIN_PASSWORD=${QDII_ADMIN_PASSWORD:?请设置访问统计管理密码}
       - QDII_CACHE_BOOTSTRAP_TTL=${QDII_CACHE_BOOTSTRAP_TTL:-60}
       - QDII_CACHE_LIST_TTL=${QDII_CACHE_LIST_TTL:-30}
       - QDII_CACHE_DASHBOARD_TTL=${QDII_CACHE_DASHBOARD_TTL:-60}

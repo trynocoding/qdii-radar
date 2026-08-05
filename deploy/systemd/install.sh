@@ -87,7 +87,8 @@ if command -v caddy >/dev/null 2>&1; then
   mkdir -p /etc/caddy
   cp "$SCRIPT_DIR/Caddyfile" "$CADDYFILE_DST"
   echo "    未覆盖现有 /etc/caddy/Caddyfile；安全模板写入 $CADDYFILE_DST"
-  echo "    设置 QDII_DOMAIN/QDII_PASSWORD_HASH 后导入模板并校验配置，再 reload Caddy"
+  echo "    设置 QDII_DOMAIN 后导入模板并校验配置，再 reload Caddy"
+  echo "    在 /etc/qdii-radar.env 设置 QDII_ADMIN_PASSWORD 保护 /analytics"
 else
   # 未装 caddy: 复制配置到安装目录备查, 并按发行版打印安装指引
   cp "$SCRIPT_DIR/Caddyfile" "$INSTALL_DIR/Caddyfile"

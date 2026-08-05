@@ -20,22 +20,22 @@ worker 的迁移通过数据库旁的 `.init.lock` 文件串行化。
 
 缓存和 IP 限流均为每 worker 独立状态。默认 `QDII_API_RATE_LIMIT=300` 表示每个
 worker、每 IP、每 60 秒 300 次，不是两个 worker 的全局总额。缓存响应提供
-ETag、`X-QDII-Cache` 和 `Age`。Basic Auth 部署默认使用
-`QDII_CACHE_VISIBILITY=private`，不得为了吞吐改成公共缓存；只有确认所有内容
-均可公开且前置共享缓存配置正确时才使用 `public`。
+ETag、`X-QDII-Cache` 和 `Age`。普通基金 API 默认使用 public 浏览器缓存；
+访问统计摘要始终强制为 private，并且认证检查发生在缓存读取之前。
 
 首页通过 `/api/bootstrap` 一次取得 Stats、Dashboard、Trends 和首个列表页；原
-接口继续保留，前端会在滚动升级或 bootstrap 失败时回退。Caddy 继续提供 TLS、
-Basic Auth 和隐私脱敏访问日志，并启用 zstd/gzip；Uvicorn 不重复记录访问日志。
+接口继续保留，前端会在滚动升级或 bootstrap 失败时回退。Caddy 提供 TLS 和
+隐私脱敏访问日志并启用 zstd/gzip；应用只认证访问统计管理路径，Uvicorn 不重复记录访问日志。
 
 上线后至少检查：
 
 ```bash
 docker compose config --quiet
 docker compose up -d --build
-curl -sS -u qdii:密码 -D - -o /dev/null https://域名/api/stats
+curl -sS -D - -o /dev/null https://域名/api/stats
+curl -sS -u qdii:管理密码 -D - -o /dev/null https://域名/api/analytics/summary
 ```
 
 连续请求应依次出现 `X-QDII-Cache: MISS` 和 `HIT`。同时监控 Web/scheduler
 CPU、RSS、P95/P99、429/503、缓存命中率以及 SQLite WAL 大小。容量数字必须在
-目标服务器、真实 TLS/Basic Auth/Caddy 路径上压测，不能使用本机回环 QPS 代替。
+目标服务器、真实 TLS/Caddy 路径上压测，不能使用本机回环 QPS 代替。

@@ -71,7 +71,7 @@ Permissions-Policy: geolocation=()
 - Web、scheduler 共用单机 SQLite，数据库已使用 WAL 与 busy timeout。
 - Docker 中 Web、scheduler 各限制 512 MiB，Caddy 限制 128 MiB。
 - 容器根文件系统只读，只有 `data/` 可持久写入。
-- 当前页面受 Caddy Basic Auth 保护；若未来网站完全公开，访问统计查询接口必须保留独立管理员认证。
+- 普通基金页面公开；应用在缓存之前校验 `/analytics` 与统计汇总 API 的独立管理员认证。
 
 ---
 
@@ -316,7 +316,7 @@ GET /api/analytics/summary?range=7d|30d|month
 数据说明：无 Cookie；省份来自 IP 粗略推断；详细访客哈希保留 35 天。
 ```
 
-接口只返回聚合数字，不返回 `visitor_hash`、单访客时间、IP 或 User-Agent。当前全站 Basic Auth 可保护该页面；若未来基金页面取消认证，必须在 Caddy 中对 `/analytics` 和查询 API 保留独立管理员认证，采集 POST 则公开但限流。
+接口只返回聚合数字，不返回 `visitor_hash`、单访客时间、IP 或 User-Agent。应用只对 `/analytics` 和查询 API 执行 HTTP Basic 管理认证，采集 POST 保持公开但限流；缺少管理密码时两个查询入口失败关闭并返回 503。
 
 ---
 
@@ -427,7 +427,7 @@ P0 不新增常驻服务：
 ## 14. 已确认的实现决策与部署待办
 
 1. 已通过 SSH 确认正式域名由 Docker Caddy 直接监听公网 80/443，Web 8000 未发布，因此实现选择本地 MMDB，不信任 CDN 地域 Header。
-2. 访问统计页沿用当前全站 Basic Auth，只返回聚合结果。
+2. 普通页面不认证；访问统计页和汇总 API 使用应用层独立管理认证，只返回聚合结果。
 3. 页面展示今日近似 UV、本月近似 UV，并为 7 日、30 日和本月提供聚合查询。
 4. 详细访客哈希默认保留 35 天，按日聚合默认保留 365 天。
 5. 本地开发环境使用 DB-IP City Lite；远端当前没有 MMDB。稳定版部署前需合法取得 GeoLite2 City 或 DB-IP City Lite，并通过 `ANALYTICS_MMDB_PATH` 指向该文件。缺库时 PV/UV、来源和设备仍正常，地域统一记为未知。

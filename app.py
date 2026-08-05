@@ -1,5 +1,7 @@
 """查询服务：FastAPI + Web 页面"""
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -61,7 +63,10 @@ _last_cleanup = 0.0
 _analytics_hits: dict[str, list[float]] = defaultdict(list)
 _last_analytics_cleanup = 0.0
 ANALYTICS_RATE_LIMIT = 10
-CACHE_VISIBILITY = os.getenv("QDII_CACHE_VISIBILITY", "private").lower()
+ADMIN_USERNAME = os.getenv("QDII_ADMIN_USERNAME", "qdii")
+ADMIN_PASSWORD = os.getenv("QDII_ADMIN_PASSWORD", "")
+_ADMIN_PATHS = {"/analytics", "/api/analytics/summary"}
+CACHE_VISIBILITY = os.getenv("QDII_CACHE_VISIBILITY", "public").lower()
 if CACHE_VISIBILITY not in {"private", "public"}:
     raise ValueError("QDII_CACHE_VISIBILITY 必须是 private 或 public")
 
@@ -158,6 +163,12 @@ def _cache_key(request):
     return request.url.path + ("?" + query if query else "")
 
 
+def _cache_visibility(path):
+    if path == "/api/analytics/summary":
+        return "private"
+    return CACHE_VISIBILITY
+
+
 def _client_ip(request):
     """取客户端真实 IP: 优先 X-Forwarded-For 首段(反代场景), 否则连接 IP"""
     xff = request.headers.get("x-forwarded-for")
@@ -166,11 +177,51 @@ def _client_ip(request):
     return request.client.host if request.client else "unknown"
 
 
-def _response_from_cache(entry, *, hit, ttl, not_modified=False):
+def _admin_credentials_valid(request):
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, encoded = authorization.partition(" ")
+    if not separator or scheme.lower() != "basic" or not encoded:
+        return False
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return False
+    username, separator, password = decoded.partition(":")
+    if not separator:
+        return False
+    username_valid = secrets.compare_digest(username, ADMIN_USERNAME)
+    password_valid = secrets.compare_digest(password, ADMIN_PASSWORD)
+    return username_valid and password_valid
+
+
+def _admin_auth_response(request):
+    if request.url.path not in _ADMIN_PATHS:
+        return None
+    if not ADMIN_PASSWORD:
+        response = JSONResponse(
+            {"error": "管理接口认证未配置"}, status_code=503
+        )
+    elif not _admin_credentials_valid(request):
+        response = JSONResponse(
+            {"error": "需要管理接口认证"},
+            status_code=401,
+            headers={
+                "WWW-Authenticate": 'Basic realm="QDII Analytics", charset="UTF-8"'
+            },
+        )
+    else:
+        return None
+    response.headers["Cache-Control"] = "no-store"
+    _add_security_headers(response)
+    return response
+
+
+def _response_from_cache(
+        entry, *, hit, ttl, visibility, not_modified=False):
     headers = dict(entry.headers)
     headers.update({
         "Cache-Control": (
-            f"{CACHE_VISIBILITY}, max-age={ttl}, stale-while-revalidate={ttl * 2}"
+            f"{visibility}, max-age={ttl}, stale-while-revalidate={ttl * 2}"
         ),
         "ETag": entry.etag,
         "Age": str(max(0, int(time.monotonic() - entry.created_at))),
@@ -189,6 +240,10 @@ def _response_from_cache(entry, *, hit, ttl, not_modified=False):
 @app.middleware("http")
 async def rate_limit_and_cache(request, call_next):
     global _last_cleanup
+    auth_response = _admin_auth_response(request)
+    if auth_response is not None:
+        return auth_response
+
     if request.url.path.startswith("/api/"):
         ip = _client_ip(request)
         now = time.time()
@@ -222,6 +277,7 @@ async def rate_limit_and_cache(request, call_next):
             if action == "hit":
                 return _response_from_cache(
                     entry, hit=True, ttl=ttl,
+                    visibility=_cache_visibility(request.url.path),
                     not_modified=request.headers.get("if-none-match") == entry.etag,
                 )
             if action == "wait":
@@ -244,8 +300,13 @@ async def rate_limit_and_cache(request, call_next):
                 key, ttl, response.status_code, headers, body
             )
             completed = True
-            return _response_from_cache(entry, hit=False, ttl=ttl)
+            return _response_from_cache(
+                entry, hit=False, ttl=ttl,
+                visibility=_cache_visibility(request.url.path),
+            )
 
+        if request.url.path in _ADMIN_PATHS:
+            response.headers.setdefault("Cache-Control", "no-store")
         _add_security_headers(response)
         return response
     finally:

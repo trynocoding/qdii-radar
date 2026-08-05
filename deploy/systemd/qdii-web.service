@@ -12,11 +12,11 @@ Group=qdii
 WorkingDirectory=/opt/qdii-radar
 Environment=PYTHONUNBUFFERED=1
 Environment=QDII_DOCS=0
-# 访问统计开关、密钥和 MMDB 路径从 root 管理的环境文件读取。
+# 管理密码、访问统计开关、密钥和 MMDB 路径从 root 管理的环境文件读取。
 EnvironmentFile=-/etc/qdii-radar.env
 # 仅监听本机回环, 不直接暴露公网; 公网入口统一走前置 Caddy 反代
 Environment=QDII_HOST=127.0.0.1
-# 默认 12 个线程令牌、每 worker 每 IP 300 次/分钟、private 浏览器缓存；
+# 默认 12 个线程令牌、每 worker 每 IP 300 次/分钟、public 普通接口缓存；
 # 如需调整，在 /etc/qdii-radar.env 中设置对应 QDII_* 变量。
 ExecStart=/opt/qdii-radar/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --workers 2 --loop uvloop --http httptools --no-access-log --timeout-keep-alive 5 --backlog 1024 --limit-concurrency 256
 Restart=on-failure
