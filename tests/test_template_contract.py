@@ -77,6 +77,12 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('href="/analytics"', TEMPLATE)
         self.assertIn('href="/privacy"', TEMPLATE)
 
+    def test_homepage_bootstraps_once_and_keeps_rolling_upgrade_fallback(self):
+        self.assertIn("fetch('/api/bootstrap')", TEMPLATE)
+        self.assertIn("loadStats(r.stats)", TEMPLATE)
+        self.assertIn("loadDashboard(r.dashboard)", TEMPLATE)
+        self.assertIn("Promise.allSettled([loadStats(), loadDashboard()", TEMPLATE)
+
     def test_analytics_page_attributes_free_geo_database(self):
         self.assertIn('href="https://db-ip.com"', ANALYTICS_TEMPLATE)
         self.assertIn("IP Geolocation by DB-IP", ANALYTICS_TEMPLATE)

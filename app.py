@@ -1,13 +1,21 @@
 """查询服务：FastAPI + Web 页面"""
+import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import secrets
 import sys
+import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict, deque
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from urllib.parse import parse_qsl, urlencode
+
+import anyio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastapi import FastAPI, Query, Path, Request
@@ -15,7 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 import analytics as site_analytics
-from db import get_conn
+from db import get_read_conn, init_db
 from config import (
     SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
     SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS, TREND_TOP,
@@ -24,25 +32,130 @@ from config import (
 # 生产默认关闭交互式文档(/docs /redoc /openapi.json),避免接口结构向公网泄露;
 # 本地开发需 Swagger 时: QDII_DOCS=1 python app.py
 _docs_enabled = os.getenv("QDII_DOCS", "0") == "1"
+WEB_THREADS = max(2, int(os.getenv("QDII_WEB_THREADS", "12")))
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    init_db()
+    anyio.to_thread.current_default_thread_limiter().total_tokens = WEB_THREADS
+    yield
+
+
 app = FastAPI(
     title="QDII 额度雷达",
     docs_url="/docs" if _docs_enabled else None,
     redoc_url="/redoc" if _docs_enabled else None,
     openapi_url="/openapi.json" if _docs_enabled else None,
+    lifespan=_lifespan,
 )
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger(__name__)
 
-# ---- 接口限流: 按 IP 滑动窗口(单进程内存, 适合单 uvicorn 进程) ----
-# 防止公网脚本刷 /api/* 重查询拖垮 SQLite。生产经 Caddy 反代, X-Forwarded-For
-# 可信(8000 仅本机回环, 外部无法直连伪造 XFF); 本地直连则按连接 IP 计。
-RATE_LIMIT = 60   # 每窗口最大请求数
-RATE_WINDOW = 60  # 窗口(秒)
-_hits: dict[str, list[float]] = defaultdict(list)
+# ---- 接口限流与进程内序列化响应缓存 ----
+# 每个 Uvicorn worker 独立维护此状态；限额也是每 worker、每 IP 的窗口上限。
+RATE_LIMIT = max(1, int(os.getenv("QDII_API_RATE_LIMIT", "300")))
+RATE_WINDOW = max(1, int(os.getenv("QDII_API_RATE_WINDOW", "60")))
+_hits: dict[str, deque[float]] = defaultdict(deque)
 _last_cleanup = 0.0
 _analytics_hits: dict[str, list[float]] = defaultdict(list)
 _last_analytics_cleanup = 0.0
 ANALYTICS_RATE_LIMIT = 10
+CACHE_VISIBILITY = os.getenv("QDII_CACHE_VISIBILITY", "private").lower()
+if CACHE_VISIBILITY not in {"private", "public"}:
+    raise ValueError("QDII_CACHE_VISIBILITY 必须是 private 或 public")
+
+
+@dataclass(frozen=True)
+class _CacheEntry:
+    created_at: float
+    expires_at: float
+    status_code: int
+    headers: dict[str, str]
+    body: bytes
+    etag: str
+
+
+class _SerializedResponseCache:
+    """有界、进程内 single-flight 的完整响应缓存。"""
+
+    def __init__(self, max_entries=512):
+        self.max_entries = max_entries
+        self._entries = OrderedDict()
+        self._inflight = {}
+        self._lock = threading.Lock()
+
+    def clear(self):
+        with self._lock:
+            self._entries.clear()
+            inflight = list(self._inflight.values())
+            self._inflight.clear()
+        for future in inflight:
+            if not future.done():
+                future.set_result(False)
+
+    def reserve(self, key):
+        now = time.monotonic()
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry and entry.expires_at > now:
+                self._entries.move_to_end(key)
+                return "hit", entry, None
+            if entry:
+                self._entries.pop(key, None)
+            future = self._inflight.get(key)
+            if future is not None:
+                return "wait", None, future
+            future = loop.create_future()
+            self._inflight[key] = future
+            return "load", None, future
+
+    def store(self, key, ttl, status_code, headers, body):
+        now = time.monotonic()
+        etag = '"' + hashlib.blake2s(body, digest_size=12).hexdigest() + '"'
+        entry = _CacheEntry(now, now + ttl, status_code, headers, body, etag)
+        with self._lock:
+            self._entries[key] = entry
+            self._entries.move_to_end(key)
+            while len(self._entries) > self.max_entries:
+                self._entries.popitem(last=False)
+            future = self._inflight.pop(key, None)
+        if future is not None and not future.done():
+            future.set_result(True)
+        return entry
+
+    def abort(self, key):
+        with self._lock:
+            future = self._inflight.pop(key, None)
+        if future is not None and not future.done():
+            future.set_result(False)
+
+
+_response_cache = _SerializedResponseCache(
+    max_entries=max(64, int(os.getenv("QDII_CACHE_MAX_ENTRIES", "512")))
+)
+
+
+def _cache_ttl(path):
+    if path == "/api/bootstrap":
+        return int(os.getenv("QDII_CACHE_BOOTSTRAP_TTL", "60"))
+    if path in {"/api/stats", "/api/dashboard"}:
+        return int(os.getenv("QDII_CACHE_DASHBOARD_TTL", "60"))
+    if path == "/api/trends":
+        return int(os.getenv("QDII_CACHE_TRENDS_TTL", "120"))
+    if path == "/api/qdii":
+        return int(os.getenv("QDII_CACHE_LIST_TTL", "30"))
+    if path == "/api/analytics/summary":
+        return int(os.getenv("QDII_CACHE_ANALYTICS_TTL", "60"))
+    if path.startswith("/api/quota/") or path.startswith("/api/compare/"):
+        return int(os.getenv("QDII_CACHE_DETAIL_TTL", "60"))
+    return 0
+
+
+def _cache_key(request):
+    query = urlencode(sorted(parse_qsl(request.url.query, keep_blank_values=True)))
+    return request.url.path + ("?" + query if query else "")
 
 
 def _client_ip(request):
@@ -53,32 +166,91 @@ def _client_ip(request):
     return request.client.host if request.client else "unknown"
 
 
+def _response_from_cache(entry, *, hit, ttl, not_modified=False):
+    headers = dict(entry.headers)
+    headers.update({
+        "Cache-Control": (
+            f"{CACHE_VISIBILITY}, max-age={ttl}, stale-while-revalidate={ttl * 2}"
+        ),
+        "ETag": entry.etag,
+        "Age": str(max(0, int(time.monotonic() - entry.created_at))),
+        "Vary": "Authorization",
+        "X-QDII-Cache": "HIT" if hit else "MISS",
+    })
+    response = Response(
+        status_code=304 if not_modified else entry.status_code,
+        content=b"" if not_modified else entry.body,
+        headers=headers,
+    )
+    _add_security_headers(response)
+    return response
+
+
 @app.middleware("http")
-async def rate_limit(request, call_next):
+async def rate_limit_and_cache(request, call_next):
     global _last_cleanup
     if request.url.path.startswith("/api/"):
         ip = _client_ip(request)
         now = time.time()
-        # 周期性全局清理过期条目, 防 _hits 无限增长
         if now - _last_cleanup > 300:
             _last_cleanup = now
             for k in list(_hits):
-                _hits[k][:] = [t for t in _hits[k] if now - t < RATE_WINDOW]
-                if not _hits[k]:
+                window = _hits[k]
+                while window and now - window[0] >= RATE_WINDOW:
+                    window.popleft()
+                if not window:
                     del _hits[k]
-        w = _hits[ip]
-        w[:] = [t for t in w if now - t < RATE_WINDOW]
-        if len(w) >= RATE_LIMIT:
+        window = _hits[ip]
+        while window and now - window[0] >= RATE_WINDOW:
+            window.popleft()
+        if len(window) >= RATE_LIMIT:
             response = JSONResponse(
                 {"error": "请求过于频繁, 请稍后再试"},
                 status_code=429,
                 headers={"Retry-After": str(RATE_WINDOW)})
             _add_security_headers(response)
             return response
-        w.append(now)
-    response = await call_next(request)
-    _add_security_headers(response)
-    return response
+        window.append(now)
+
+    ttl = _cache_ttl(request.url.path) if request.method == "GET" else 0
+    key = _cache_key(request) if ttl > 0 else None
+    leader = False
+    completed = False
+    if key:
+        while True:
+            action, entry, future = _response_cache.reserve(key)
+            if action == "hit":
+                return _response_from_cache(
+                    entry, hit=True, ttl=ttl,
+                    not_modified=request.headers.get("if-none-match") == entry.etag,
+                )
+            if action == "wait":
+                await future
+                continue
+            leader = True
+            break
+
+    try:
+        response = await call_next(request)
+        if leader and response.status_code == 200:
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            headers = {
+                k: v for k, v in response.headers.items()
+                if k.lower() not in {
+                    "content-length", "transfer-encoding", "cache-control", "etag"
+                }
+            }
+            entry = _response_cache.store(
+                key, ttl, response.status_code, headers, body
+            )
+            completed = True
+            return _response_from_cache(entry, hit=False, ttl=ttl)
+
+        _add_security_headers(response)
+        return response
+    finally:
+        if leader and not completed:
+            _response_cache.abort(key)
 
 
 def _add_security_headers(response):
@@ -161,14 +333,23 @@ def _csp(nonce):
     )
 
 
+def _load_html_templates():
+    templates = {}
+    for name in ("index.html", "analytics.html", "privacy.html"):
+        with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as f:
+            templates[name] = re.sub(
+                r"<script\b", '<script nonce="__CSP_NONCE__"', f.read()
+            )
+    return templates
+
+
+_HTML_TEMPLATES = _load_html_templates()
+
+
 def _html_template(name):
-    """读取 HTML 并为所有内联脚本注入逐请求 CSP nonce。"""
-    with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as f:
-        html = f.read()
-    # 每次请求生成随机 nonce 注入所有内联 <script>; CSP 仅放行带 nonce 的内联脚本,
-    # 攻击者无法预测 nonce, 故注入的内联脚本被浏览器拒绝执行。
+    """为进程内预加载的模板注入逐请求 CSP nonce。"""
     nonce = secrets.token_urlsafe(16)
-    html = re.sub(r"<script\b", f'<script nonce="{nonce}"', html)
+    html = _HTML_TEMPLATES[name].replace("__CSP_NONCE__", nonce)
     return HTMLResponse(html, headers={"Content-Security-Policy": _csp(nonce)})
 
 
@@ -411,29 +592,41 @@ def list_qdii(q: str = Query(default=""),
         "oa.title AS announcement_title, oa.announcement_date, oa.url AS announcement_url, "
         "CASE WHEN q.observed_at IS NULL THEN 0 WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale"
     )
-    # FROM + WHERE 主体,COUNT 与 SELECT 共用
-    base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-            f"{_official_join('gf')} "
-            f"{_announcement_join('oa')} "
-            f"WHERE f.is_qdii=1 AND {_RMB_FILTER}")
-    params = [SOURCE_EASTMONEY]
+    filters = [f"f.is_qdii=1 AND {_RMB_FILTER}"]
+    filter_params = []
     if q:
-        base += " AND (f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
+        filters.append(
+            "(f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
+        )
         kw = f"%{q}%"
-        params += [kw, kw, kw.upper(), kw.upper()]
+        filter_params += [kw, kw, kw.upper(), kw.upper()]
     quick_names = _QUICK_NAME_FILTERS.get(quick)
     if quick_names:
-        base += " AND (" + " OR ".join("f.name LIKE ?" for _ in quick_names) + ")"
-        params += [f"%{name}%" for name in quick_names]
+        filters.append("(" + " OR ".join("f.name LIKE ?" for _ in quick_names) + ")")
+        filter_params += [f"%{name}%" for name in quick_names]
     if status == "无数据":
-        base += " AND q.subscribe_status IS NULL"
+        filters.append("q.subscribe_status IS NULL")
     elif status:
-        base += " AND q.subscribe_status=?"
-        params.append(status)
+        filters.append("q.subscribe_status=?")
+        filter_params.append(status)
     if share_class:
         sc = "-" if share_class == "无" else share_class
-        base += " AND f.share_class=?"
-        params.append(sc)
+        filters.append("f.share_class=?")
+        filter_params.append(sc)
+
+    where_sql = " WHERE " + " AND ".join(filters)
+    base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"{_official_join('gf')} "
+            f"{_announcement_join('oa')}" + where_sql)
+    select_params = [SOURCE_EASTMONEY] + filter_params
+
+    # COUNT 不读取返回列；无状态筛选时也不需要 quota_current。
+    count_base = "FROM funds f "
+    count_params = list(filter_params)
+    if status:
+        count_base += _latest_join(SOURCE_EASTMONEY) + " "
+        count_params.insert(0, SOURCE_EASTMONEY)
+    count_base += where_sql
 
     order = {
         "buyable": f"{_STATUS_ORDER}, q.daily_limit_yuan DESC, f.code ASC",
@@ -444,12 +637,14 @@ def list_qdii(q: str = Query(default=""),
         "recent": "q.observed_at DESC, f.code ASC",
     }.get(sort, f"{_STATUS_ORDER}, q.daily_limit_yuan DESC, f.code ASC")
 
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         cutoff = _stale_cutoff(conn)
-        total_count = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
+        total_count = conn.execute(
+            f"SELECT COUNT(*) {count_base}", count_params
+        ).fetchone()[0]
         rows = [dict(r) for r in conn.execute(
             f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ? OFFSET ?",
-            [cutoff] + params + [limit, offset]).fetchall()]
+            [cutoff] + select_params + [limit, offset]).fetchall()]
     for row in rows:
         row["comparison_note"], row["comparison_kind"] = _comparison_note(
             row.get("subscribe_status"), row.get("daily_limit_yuan"),
@@ -467,7 +662,7 @@ def list_qdii(q: str = Query(default=""),
 @app.get("/api/quota/{code}")
 def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金最新额度 + 历史变化(最近50条)"""
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         fund = conn.execute(
             f"SELECT * FROM funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
             (code,),
@@ -492,7 +687,7 @@ def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
 @app.get("/api/compare/{code}")
 def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金个人场外渠道额度对比、变化历史和官方公告证据。"""
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         fund = conn.execute(
             f"SELECT * FROM funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
             (code,),
@@ -542,7 +737,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
 @app.get("/api/dashboard")
 def dashboard():
     """看板：可买额度 TOP + 近期变化 + 异常(均限人民币非后端份额)"""
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         cutoff = _stale_cutoff(conn)
         top = conn.execute(
             f"SELECT f.code, f.name, f.share_class, q.subscribe_status, "
@@ -633,7 +828,7 @@ def trends():
     "有变化" = 同基金相邻快照的 subscribe_status 或 daily_limit_yuan 不同(NULL-safe)。
     """
     cutoff = (datetime.now() - timedelta(days=TREND_DAYS)).isoformat(timespec="seconds")
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         # 1) 近 TREND_DAYS 天有变化的基金 + 变化次数
         changed = conn.execute(
             "SELECT cur.fund_code AS code, COUNT(*) AS change_count "
@@ -681,7 +876,7 @@ def trends():
 
 @app.get("/api/stats")
 def stats():
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         total_qdii = conn.execute(
             f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}").fetchone()[0]
         # 主源(代销)最近成功时间:反映主列表数据真实新鲜度,不再取全库跨源 MAX
@@ -738,6 +933,20 @@ def stats():
     }
 
 
+@app.get("/api/bootstrap")
+def bootstrap():
+    """一次返回首页首屏数据，减少公网往返与重复鉴权。"""
+    return {
+        "stats": stats(),
+        "dashboard": dashboard(),
+        "trends": trends(),
+        "qdii": list_qdii(
+            q="", quick="", status="", share_class="",
+            sort="buyable", limit=20, offset=0,
+        ),
+    }
+
+
 @app.get("/health/live")
 def health_live():
     return {"status": "ok"}
@@ -746,7 +955,7 @@ def health_live():
 @app.get("/health/ready")
 def health_ready():
     try:
-        with get_conn() as conn:
+        with get_read_conn() as conn:
             conn.execute("SELECT 1").fetchone()
             funds = conn.execute(
                 f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}"

@@ -582,9 +582,9 @@ function renderDetailChart(history){
   });
 }
 
-async function loadTrends(){
+async function loadTrends(prefetched=null){
   try{
-    const r = await (await fetch('/api/trends')).json();
+    const r = prefetched || await (await fetch('/api/trends')).json();
     const items = r.items||[];
     const ctx = document.getElementById('trendChart');
     const empty = document.getElementById('trend-empty');
@@ -641,9 +641,9 @@ async function loadTrends(){
   }
 }
 
-async function loadStats(){
+async function loadStats(prefetched=null){
   try{
-    const r = await (await fetch('/api/stats')).json();
+    const r = prefetched || await (await fetch('/api/stats')).json();
     const dist = (r.status_dist||[]).map(d => {
       const status = d.subscribe_status;
       const tone = status==='开放申购' ? 'status-open' : (status==='限大额' ? 'status-limit' : (status==='无数据' ? 'status-nodata' : 'status-stop'));
@@ -757,13 +757,16 @@ function renderDashboardSection(key){
   renderPager(`${key}-pager`, dashboardPages[key], dashboardData[key].length, DASHBOARD_PAGE_SIZE, key);
 }
 
-async function loadDashboard(){
+async function loadDashboard(prefetched=null){
   const setLoad = (id,n)=>{ const el=document.getElementById(id); if(el) el.innerHTML=`<tr><td colspan="${n}" class="muted" style="text-align:center;padding:14px">加载中…</td></tr>`; };
   setLoad('top-tbody',6); setLoad('changes-tbody',4); setLoad('anomaly-tbody',5); setLoad('cross-tbody',6);
   try{
-    const response = await fetch('/api/dashboard');
-    if(!response.ok) throw new Error(`HTTP ${response.status}`);
-    const r = await response.json();
+    let r = prefetched;
+    if(!r){
+      const response = await fetch('/api/dashboard');
+      if(!response.ok) throw new Error(`HTTP ${response.status}`);
+      r = await response.json();
+    }
     dashboardData.top = r.top_buyable||[];
     dashboardData.changes = r.recent_changes||[];
     dashboardData.anomaly = r.anomalies||[];
@@ -810,7 +813,7 @@ function setQuickFilter(value){
   search();
 }
 
-async function search(page=1){
+async function search(page=1, prefetched=null){
   const requestId = ++searchRequestId;
   const q = document.getElementById('q').value.trim();
   const sc = document.getElementById('share_class').value;
@@ -826,9 +829,12 @@ async function search(page=1){
       q, quick:activeQuickFilter||'', share_class:sc, status, sort,
       limit:String(SEARCH_PAGE_SIZE), offset:String(offset)
     });
-    const response = await fetch('/api/qdii?' + params.toString());
-    if(!response.ok) throw new Error(`HTTP ${response.status}`);
-    const r = await response.json();
+    let r = prefetched;
+    if(!r){
+      const response = await fetch('/api/qdii?' + params.toString());
+      if(!response.ok) throw new Error(`HTTP ${response.status}`);
+      r = await response.json();
+    }
     if(requestId !== searchRequestId) return;
     expandedCode = null;
     const items = r.items||[];
@@ -908,7 +914,20 @@ backTop.addEventListener('click', ()=> window.scrollTo({top:0,behavior:'smooth'}
 /* 初始化主题按钮图标 */
 (function(){ const t=document.documentElement.getAttribute('data-theme')||'dark'; const b=document.getElementById('theme-toggle'); if(b) b.textContent=(t==='dark')?'🌙':'☀️'; })();
 
-loadStats(); loadDashboard(); loadTrends(); search();
+async function loadBootstrap(){
+  try{
+    const response = await fetch('/api/bootstrap');
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const r = await response.json();
+    await Promise.all([
+      loadStats(r.stats), loadDashboard(r.dashboard),
+      loadTrends(r.trends), search(1, r.qdii)
+    ]);
+  }catch(e){
+    await Promise.allSettled([loadStats(), loadDashboard(), loadTrends(), search()]);
+  }
+}
+loadBootstrap();
 
 /* 页面访问只发送一次；API 初始化、筛选、排序和分页不计为 PV。 */
 window.addEventListener('load', ()=>{

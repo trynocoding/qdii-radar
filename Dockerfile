@@ -38,4 +38,4 @@ USER qdii
 EXPOSE 8000
 
 # 默认启动 Web 服务；scheduler 服务在 compose 中用 command 覆盖
-CMD ["python", "app.py"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--timeout-keep-alive", "5", "--backlog", "1024", "--limit-concurrency", "256"]

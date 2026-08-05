@@ -16,7 +16,7 @@ from config import (
     ANALYTICS_MMDB_PATH,
     ANALYTICS_SECRET,
 )
-from db import get_conn
+from db import get_conn, get_read_conn
 
 log = logging.getLogger(__name__)
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -372,7 +372,7 @@ def summary(range_name="30d", now=None):
     start, end = _date_range(range_name, today)
     start_text, end_text = start.isoformat(), end.isoformat()
     month_start = today.replace(day=1).isoformat()
-    with get_conn() as conn:
+    with get_read_conn() as conn:
         today_row = conn.execute(
             "SELECT pageviews,visitors FROM analytics_daily WHERE day=?",
             (end_text,),

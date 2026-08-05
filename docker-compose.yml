@@ -9,6 +9,7 @@ services:
     image: caddy:2-alpine
     container_name: qdii-caddy
     restart: unless-stopped
+    cpu_shares: 512
     ports:
       - "80:80"    # HTTP -> HTTPS 跳转; 亦用于 ACME http-01 校验
       - "443:443"  # HTTPS
@@ -32,7 +33,7 @@ services:
       resources:
         limits:
           memory: 128m
-          cpus: "0.5"
+          cpus: "0.75"
 
   web:
     build: .
@@ -47,6 +48,16 @@ services:
       - TZ=Asia/Shanghai
       - PYTHONUNBUFFERED=1
       - QDII_DOCS=0
+      - QDII_WEB_THREADS=${QDII_WEB_THREADS:-12}
+      - QDII_API_RATE_LIMIT=${QDII_API_RATE_LIMIT:-300}
+      - QDII_CACHE_MAX_ENTRIES=${QDII_CACHE_MAX_ENTRIES:-512}
+      - QDII_CACHE_VISIBILITY=${QDII_CACHE_VISIBILITY:-private}
+      - QDII_CACHE_BOOTSTRAP_TTL=${QDII_CACHE_BOOTSTRAP_TTL:-60}
+      - QDII_CACHE_LIST_TTL=${QDII_CACHE_LIST_TTL:-30}
+      - QDII_CACHE_DASHBOARD_TTL=${QDII_CACHE_DASHBOARD_TTL:-60}
+      - QDII_CACHE_TRENDS_TTL=${QDII_CACHE_TRENDS_TTL:-120}
+      - QDII_CACHE_DETAIL_TTL=${QDII_CACHE_DETAIL_TTL:-60}
+      - QDII_CACHE_ANALYTICS_TTL=${QDII_CACHE_ANALYTICS_TTL:-60}
       - ANALYTICS_ENABLED=${ANALYTICS_ENABLED:-0}
       - ANALYTICS_SECRET=${ANALYTICS_SECRET:-}
       - ANALYTICS_GEO_PROVIDER=${ANALYTICS_GEO_PROVIDER:-none}
@@ -54,6 +65,7 @@ services:
       - ANALYTICS_DETAIL_RETENTION_DAYS=${ANALYTICS_DETAIL_RETENTION_DAYS:-35}
       - ANALYTICS_AGGREGATE_RETENTION_DAYS=${ANALYTICS_AGGREGATE_RETENTION_DAYS:-365}
     restart: unless-stopped
+    cpu_shares: 1024
     # ---- 容器硬化: 非 root + 最小权限 + 只读根文件系统 ----
     user: "1000"
     read_only: true
@@ -72,8 +84,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512m
-          cpus: "1.0"
+          memory: 768m
+          cpus: "2.0"
 
   scheduler:
     build: .
@@ -91,6 +103,7 @@ services:
       - ANALYTICS_DETAIL_RETENTION_DAYS=${ANALYTICS_DETAIL_RETENTION_DAYS:-35}
       - ANALYTICS_AGGREGATE_RETENTION_DAYS=${ANALYTICS_AGGREGATE_RETENTION_DAYS:-365}
     restart: unless-stopped
+    cpu_shares: 128
     user: "1000"
     read_only: true
     tmpfs:
@@ -109,7 +122,7 @@ services:
       resources:
         limits:
           memory: 512m
-          cpus: "1.0"
+          cpus: "0.75"
 
 volumes:
   caddy_data:

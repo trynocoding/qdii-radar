@@ -56,7 +56,7 @@ python -m compileall -q .
 bash -n deploy/systemd/install.sh
 ```
 
-部署说明见 [deploy/README.md](deploy/README.md)。生产入口必须经 Caddy HTTPS 和 Basic Auth；Web 只监听内网/回环地址。systemd 方案包含每日 SQLite 在线备份，Docker Compose 方案需另行安排宿主机定时备份。
+部署说明见 [deploy/README.md](deploy/README.md)，2C2G 参数与缓存语义见 [docs/web-performance-2c2g.md](docs/web-performance-2c2g.md)。生产入口必须经 Caddy HTTPS 和 Basic Auth；Web 只监听内网/回环地址。systemd 方案包含每日 SQLite 在线备份，Docker Compose 方案需另行安排宿主机定时备份。
 
 ## 合规与安全
 

@@ -8,7 +8,7 @@
 #
 # 未设 QDII_DOMAIN 时默认 localhost, Caddy 用内部 CA 自签(浏览器告警, 仅本地验证)。
 {$QDII_DOMAIN} {
-	encode gzip
+	encode zstd gzip
 	basic_auth {
 		qdii {$QDII_PASSWORD_HASH}
 	}

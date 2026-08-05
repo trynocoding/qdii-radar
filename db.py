@@ -1,7 +1,11 @@
 """SQLite 数据库 schema、幂等迁移与连接管理。"""
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
+
+import fcntl
 
 from config import COLLECT_LOG_RETENTION_DAYS, DB_PATH, HISTORY_RETENTION_DAYS
 
@@ -236,41 +240,133 @@ def _migrate(conn):
     )
 
 
-def init_db():
-    """初始化数据库(幂等)"""
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.executescript(SCHEMA)
-        _migrate(conn)
+def _create_performance_indexes(conn):
+    """创建依赖迁移后字段的查询索引。"""
+    conn.executescript(
+        """
+        CREATE INDEX IF NOT EXISTS idx_current_source_scope_fund
+            ON quota_current(source, investor_type, operation, fund_code);
+        CREATE INDEX IF NOT EXISTS idx_current_source_status_limit
+            ON quota_current(source, investor_type, operation, subscribe_status,
+                             daily_limit_yuan DESC, fund_code);
+        CREATE INDEX IF NOT EXISTS idx_announcement_latest
+            ON official_announcements(fund_code, relevant, announcement_date DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_funds_public_scope
+            ON funds(is_qdii, active, trade_mode, currency, code);
+        """
+    )
 
 
+_read_local = threading.local()
 _initialized = False
+_initialized_path = None
+_init_lock = threading.Lock()
+
+
+def _close_thread_read_connection():
+    conn = getattr(_read_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+    _read_local.conn = None
+    _read_local.path = None
+
+
+@contextmanager
+def _process_init_lock(path):
+    """跨 Uvicorn worker 串行化 schema 迁移。"""
+    lock_path = Path(f"{path}.init.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def init_db():
+    """初始化数据库，并把迁移与 WAL 配置移出请求热路径。"""
+    global _initialized, _initialized_path
+    path = str(DB_PATH)
+    with _init_lock:
+        if getattr(_read_local, "path", None) != path:
+            _close_thread_read_connection()
+        with _process_init_lock(path):
+            with sqlite3.connect(DB_PATH, timeout=30) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA busy_timeout=30000")
+                conn.execute("PRAGMA wal_autocheckpoint=1000")
+                conn.execute("PRAGMA journal_size_limit=67108864")
+                conn.executescript(SCHEMA)
+                _migrate(conn)
+                _create_performance_indexes(conn)
+                conn.execute("PRAGMA optimize")
+        _initialized = True
+        _initialized_path = path
+
+
+def _ensure_initialized():
+    if not _initialized or _initialized_path != str(DB_PATH):
+        init_db()
+
+
+def _configure_connection(conn, *, readonly=False):
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000" if readonly else "PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    if readonly:
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA cache_size=-4096")
+        conn.execute("PRAGMA mmap_size=134217728")
+        conn.execute("PRAGMA query_only=ON")
+    else:
+        conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
 
 
 @contextmanager
 def get_conn():
-    global _initialized
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    # WAL: 读不阻塞写、写不阻塞读(仅写-写互斥), 改善 web 读 + scheduler 写 并发。
-    # synchronous=NORMAL: WAL 下足够安全且更快(默认 FULL 每次写 fsync)。
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
-    if not _initialized:
-        conn.executescript(SCHEMA)
-        _migrate(conn)
-        conn.commit()
-        _initialized = True
+    """采集器与统计写入使用的短生命周期连接。"""
+    _ensure_initialized()
+    conn = _configure_connection(sqlite3.connect(DB_PATH, timeout=30))
     try:
         yield conn
         conn.commit()
     finally:
         conn.close()
+
+
+@contextmanager
+def get_read_conn():
+    """FastAPI 同步查询线程复用的只读 autocommit 连接。"""
+    _ensure_initialized()
+    path = str(DB_PATH)
+    conn = getattr(_read_local, "conn", None)
+    if conn is None or getattr(_read_local, "path", None) != path:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        uri = DB_PATH.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
+        _configure_connection(conn, readonly=True)
+        _read_local.conn = conn
+        _read_local.path = path
+    try:
+        yield conn
+    except sqlite3.Error:
+        try:
+            conn.close()
+        finally:
+            _read_local.conn = None
+            _read_local.path = None
+        raise
 
 
 def prune_history(history_days=HISTORY_RETENTION_DAYS,

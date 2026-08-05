@@ -17,6 +17,8 @@ EnvironmentFile=-/etc/qdii-radar.env
 ExecStart=/opt/qdii-radar/.venv/bin/python scheduler.py serve
 Restart=on-failure
 RestartSec=5s
+MemoryMax=512M
+CPUWeight=20
 # ---- 服务硬化: 剥离特权、收窄内核面 ----
 NoNewPrivileges=true
 ProtectSystem=strict

@@ -10,13 +10,18 @@ class TemporaryDatabaseCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._old_path = db.DB_PATH
         self._old_initialized = db._initialized
+        self._old_initialized_path = db._initialized_path
+        db._close_thread_read_connection()
         db.DB_PATH = Path(self._tmp.name) / "test.db"
         db._initialized = False
+        db._initialized_path = None
         db.init_db()
 
     def tearDown(self):
+        db._close_thread_read_connection()
         db.DB_PATH = self._old_path
         db._initialized = self._old_initialized
+        db._initialized_path = self._old_initialized_path
         self._tmp.cleanup()
 
     def add_fund(self, code="000001", name="测试全球股票(QDII)A", **overrides):
