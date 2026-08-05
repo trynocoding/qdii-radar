@@ -9,6 +9,8 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+data/*.mmdb
+data/backups/
 *.log
 
 # 编辑器/IDE/工具本地目录

@@ -16,6 +16,9 @@ __pycache__/
 # 运行时数据（由卷挂载，不打入镜像）
 data/*.db
 data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/*.mmdb
 *.log
 
 # 非运行必需的文档与测试

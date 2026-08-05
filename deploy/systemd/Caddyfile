@@ -16,6 +16,17 @@
 		Referrer-Policy "same-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	}
-	log
+	log {
+		format filter {
+			request>remote_ip ip_mask 16 32
+			request>client_ip ip_mask 16 32
+			request>headers>X-Forwarded-For ip_mask 16 32
+			request>headers>User-Agent delete
+			request>headers>Referer delete
+			request>uri query {
+				delete q
+			}
+		}
+	}
 	reverse_proxy 127.0.0.1:8000
 }

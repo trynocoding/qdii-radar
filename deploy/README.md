@@ -68,6 +68,19 @@ journalctl -u qdii-scheduler -f
 
 文件内容使用上方三个 `KEY=value` 配置即可。参数非法时 scheduler 会启动失败并在日志中给出对应变量名，避免静默使用危险配置。回到默认值可删除对应行后重启服务。
 
+Web 与 scheduler 都读取该文件。启用第一方访问统计时，使用至少 32 字节的随机密钥，并将合法取得的 GeoLite2 City MMDB 放到只允许管理员更新、`qdii` 可读的位置：
+
+```dotenv
+ANALYTICS_ENABLED=1
+ANALYTICS_SECRET=<至少32字节随机值>
+ANALYTICS_GEO_PROVIDER=maxmind
+ANALYTICS_MMDB_PATH=/opt/qdii-radar/data/GeoLite2-City.mmdb
+ANALYTICS_DETAIL_RETENTION_DAYS=35
+ANALYTICS_AGGREGATE_RETENTION_DAYS=365
+```
+
+修改后执行 `sudo systemctl restart qdii-web qdii-scheduler`。MMDB 不存在时服务仍可启动，PV/UV、来源和设备照常统计，地域会显示为“未知”。数据库文件受供应商许可约束，不提交到 Git。
+
 更新时重新运行安装脚本即可。它排除现有数据库、WAL/SHM 文件，不会用代码目录中的空库覆盖运行数据。
 
 ## 方案二：Docker Compose
@@ -80,6 +93,10 @@ QDII_PASSWORD_HASH='$2a$14$replace_with_caddy_hash'
 QDII_CONCURRENCY=4
 QDII_RATE_LIMIT=4.0
 QDII_DB_BATCH_SIZE=50
+ANALYTICS_ENABLED=1
+ANALYTICS_SECRET=<至少32字节随机值>
+ANALYTICS_GEO_PROVIDER=maxmind
+ANALYTICS_MMDB_PATH=/app/data/GeoLite2-City.mmdb
 ```
 
 随后执行：
@@ -94,6 +111,8 @@ docker compose logs -f scheduler
 ```
 
 修改采集参数后执行 `docker compose up -d scheduler` 重新创建 scheduler 容器。串行回退时将 `.env` 中的 `QDII_CONCURRENCY` 改为 `1` 后执行同一命令。
+
+将合法取得的 GeoLite2 City 数据库保存为 `data/GeoLite2-City.mmdb`，确保容器内 UID 1000 可读。访问统计页为 `/analytics`，隐私说明为 `/privacy`。正式公开运营前应在隐私说明中补充处理者名称和联系方式。
 
 Compose 不映射 Web 的 8000 端口，Web 和 scheduler 使用非 root、只读根文件系统，并各自带健康检查。bcrypt 哈希必须像上例一样使用单引号，避免 `$` 被插值；用 `docker compose config` 检查时不要把输出贴到工单或聊天中。
 
@@ -121,3 +140,4 @@ docker compose exec -T scheduler python scripts/backup_db.py \
 - `collect_log.no_data` 与 `fail` 含义不同：前者通常是源页面缺字段，后者是请求或解析失败。突然大幅升高时应暂停自动结论并检查源站契约。
 - SQLite 适合当前单机部署。如果需要多副本 Web，可共享只读副本或先迁移 PostgreSQL；不要启动多个 scheduler 写同一 SQLite。
 - 生产默认关闭 API 文档。本地调试可用 `QDII_DOCS=1 python app.py`。
+- 生产默认关闭重复的 Uvicorn access log，由 Caddy 输出已掩码且删除搜索词的访问日志；本地调试如确需逐请求日志可设置 `QDII_ACCESS_LOG=1`。

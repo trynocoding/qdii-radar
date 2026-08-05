@@ -14,8 +14,9 @@ from collectors.guangfa import collect_gf, get_gf_codes  # noqa: E402
 from collectors.bosera import collect_bosera, get_bosera_codes  # noqa: E402
 from collectors.efunds import collect_efunds, get_efunds_codes  # noqa: E402
 from collectors.announcements import collect_announcements  # noqa: E402
-from db import prune_history  # noqa: E402
+from db import prune_analytics, prune_history  # noqa: E402
 from config import (  # noqa: E402
+    ANALYTICS_AGGREGATE_RETENTION_DAYS, ANALYTICS_DETAIL_RETENTION_DAYS,
     SOURCE_BOSERA, SOURCE_CSRC_EID, SOURCE_EASTMONEY, SOURCE_EFUNDS,
     SOURCE_GUANGFA, TRADE_HOURS,
 )
@@ -119,6 +120,17 @@ def job_maintenance():
     log.info("历史清理完成: 快照%d 运行日志%d", snapshots, logs)
 
 
+def job_analytics_maintenance():
+    details, daily, dimensions = prune_analytics(
+        ANALYTICS_DETAIL_RETENTION_DAYS,
+        ANALYTICS_AGGREGATE_RETENTION_DAYS,
+    )
+    log.info(
+        "访问统计清理完成: 明细%d 日聚合%d 维度聚合%d",
+        details, daily, dimensions,
+    )
+
+
 def start_scheduler():
     """启动定时调度(阻塞)"""
     logging.basicConfig(level=logging.INFO,
@@ -138,9 +150,10 @@ def start_scheduler():
     sched.add_job(job_quota_bosera, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=40))
     # 易方达官网直销限额(两步式)：交易时段每小时第45分钟。
     sched.add_job(job_quota_efunds, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=45))
-    # 官方公告元数据每日低频采集；周日清理过期历史。
+    # 官方公告元数据每日低频采集；访问明细每日清理，业务历史仍按周清理。
     sched.add_job(job_announcements, CronTrigger(day_of_week="mon-fri", hour=8, minute=35))
-    sched.add_job(job_maintenance, CronTrigger(day_of_week="sun", hour=3, minute=10))
+    sched.add_job(job_analytics_maintenance, CronTrigger(hour=3, minute=10))
+    sched.add_job(job_maintenance, CronTrigger(day_of_week="sun", hour=3, minute=20))
     log.info("调度器已启动: 公告8:35, 清单9:30, 限额10:05, 广发10:35, 博时10:40, 易方达10:45")
     try:
         sched.start()

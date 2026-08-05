@@ -1,4 +1,5 @@
 """查询服务：FastAPI + Web 页面"""
+import json
 import logging
 import os
 import re
@@ -9,9 +10,11 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fastapi import FastAPI, Query, Path
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, Query, Path, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
+import analytics as site_analytics
 from db import get_conn
 from config import (
     SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
@@ -37,6 +40,9 @@ RATE_LIMIT = 60   # 每窗口最大请求数
 RATE_WINDOW = 60  # 窗口(秒)
 _hits: dict[str, list[float]] = defaultdict(list)
 _last_cleanup = 0.0
+_analytics_hits: dict[str, list[float]] = defaultdict(list)
+_last_analytics_cleanup = 0.0
+ANALYTICS_RATE_LIMIT = 10
 
 
 def _client_ip(request):
@@ -155,15 +161,112 @@ def _csp(nonce):
     )
 
 
-@app.get("/", response_class=HTMLResponse)
-def index():
-    with open(os.path.join(BASE_DIR, "templates", "index.html"), encoding="utf-8") as f:
+def _html_template(name):
+    """读取 HTML 并为所有内联脚本注入逐请求 CSP nonce。"""
+    with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as f:
         html = f.read()
     # 每次请求生成随机 nonce 注入所有内联 <script>; CSP 仅放行带 nonce 的内联脚本,
     # 攻击者无法预测 nonce, 故注入的内联脚本被浏览器拒绝执行。
     nonce = secrets.token_urlsafe(16)
     html = re.sub(r"<script\b", f'<script nonce="{nonce}"', html)
     return HTMLResponse(html, headers={"Content-Security-Policy": _csp(nonce)})
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return _html_template("index.html")
+
+
+@app.get("/analytics", response_class=HTMLResponse)
+def analytics_page():
+    return _html_template("analytics.html")
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page():
+    return _html_template("privacy.html")
+
+
+def _same_origin(request, origin):
+    """Beacon 必须来自当前站点；不信任客户端自报的 Host 以外代理头。"""
+    if not origin or len(origin) > 255:
+        return False
+    try:
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(origin)
+        return (parsed.scheme in {"http", "https"}
+                and parsed.netloc.lower() == request.headers.get("host", "").lower()
+                and parsed.path in {"", "/"}
+                and not parsed.query and not parsed.fragment)
+    except ValueError:
+        return False
+
+
+def _analytics_rate_allowed(ip):
+    global _last_analytics_cleanup
+    now = time.time()
+    if now - _last_analytics_cleanup > 300:
+        _last_analytics_cleanup = now
+        for key in list(_analytics_hits):
+            _analytics_hits[key][:] = [
+                hit for hit in _analytics_hits[key] if now - hit < RATE_WINDOW
+            ]
+            if not _analytics_hits[key]:
+                del _analytics_hits[key]
+    window = _analytics_hits[ip]
+    window[:] = [hit for hit in window if now - hit < RATE_WINDOW]
+    if len(window) >= ANALYTICS_RATE_LIMIT:
+        return False
+    window.append(now)
+    return True
+
+
+@app.post("/api/analytics/pageview")
+async def analytics_pageview(request: Request):
+    """接收首页一次性 beacon；统计失败不影响基金页面。"""
+    if not site_analytics.ANALYTICS_ENABLED:
+        return Response(status_code=204)
+    if request.headers.get("sec-gpc") == "1":
+        return Response(status_code=204)
+    if not _same_origin(request, request.headers.get("origin")):
+        return JSONResponse({"error": "非法来源"}, status_code=403)
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    if content_type != "application/json":
+        return JSONResponse({"error": "仅支持 JSON"}, status_code=415)
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 1024:
+            return JSONResponse({"error": "请求体过大"}, status_code=413)
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JSONResponse({"error": "JSON 无效"}, status_code=400)
+    if not isinstance(payload, dict) or payload.get("path") != "/":
+        return JSONResponse({"error": "页面路径无效"}, status_code=400)
+    referrer = payload.get("referrer", "")
+    if not isinstance(referrer, str) or len(referrer) > 512:
+        return JSONResponse({"error": "来源字段无效"}, status_code=400)
+    ip = _client_ip(request)
+    if not _analytics_rate_allowed(ip):
+        return Response(status_code=429, headers={"Retry-After": str(RATE_WINDOW)})
+    try:
+        await run_in_threadpool(
+            site_analytics.record_pageview,
+            ip, request.headers.get("user-agent", ""), referrer,
+            request.headers.get("host", ""),
+        )
+    except Exception:
+        # 统计属于非关键路径；失败只记录服务端日志，仍向浏览器返回无内容。
+        log.exception("访问统计写入失败")
+    return Response(status_code=204)
+
+
+@app.get("/api/analytics/summary")
+def analytics_summary(range: str = Query("30d", pattern="^(7d|30d|month)$")):
+    """只返回聚合指标，不暴露访客哈希或单访客记录。"""
+    return site_analytics.summary(range)
 
 
 def _latest_join(source, alias="q"):
@@ -659,4 +762,7 @@ if __name__ == "__main__":
     # 监听地址可配: 容器内须 0.0.0.0 供反代容器访问;
     # 裸机部署经 Caddy 反代时应设 QDII_HOST=127.0.0.1, 仅本机可达, 不直接暴露公网
     host = os.getenv("QDII_HOST", "0.0.0.0")
-    uvicorn.run(app, host=host, port=8000)
+    # Caddy 已提供脱敏访问日志；默认关闭重复的 Uvicorn access log，避免把
+    # /api/qdii?q=... 中的搜索内容写入容器或 journal。开发时可显式开启。
+    access_log = os.getenv("QDII_ACCESS_LOG", "0") == "1"
+    uvicorn.run(app, host=host, port=8000, access_log=access_log)

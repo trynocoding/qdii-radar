@@ -6,6 +6,7 @@ dependencies = [
     "requests",
     "beautifulsoup4",
     "lxml",
+    "maxminddb",
     "fastapi",
     "uvicorn",
     "apscheduler",

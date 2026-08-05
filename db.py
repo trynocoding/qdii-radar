@@ -104,6 +104,41 @@ CREATE TABLE IF NOT EXISTS official_announcements (
 );
 CREATE INDEX IF NOT EXISTS idx_announcement_fund_date
     ON official_announcements(fund_code, announcement_date DESC);
+
+-- 第一方访问统计：不保存原始 IP、完整 UA 或完整 referrer URL。
+CREATE TABLE IF NOT EXISTS analytics_visitor_day (
+    day             TEXT NOT NULL,
+    visitor_hash    TEXT NOT NULL,
+    country_code    TEXT NOT NULL DEFAULT 'unknown',
+    region_code     TEXT NOT NULL DEFAULT 'unknown',
+    region_name     TEXT NOT NULL DEFAULT '未知',
+    referrer_group  TEXT NOT NULL DEFAULT 'unknown',
+    referrer_domain TEXT,
+    device_type     TEXT NOT NULL DEFAULT 'other',
+    pageviews       INTEGER NOT NULL DEFAULT 1,
+    first_seen_at   TEXT NOT NULL,
+    last_seen_at    TEXT NOT NULL,
+    PRIMARY KEY(day, visitor_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_visitor_day_region
+    ON analytics_visitor_day(day, country_code, region_code);
+
+CREATE TABLE IF NOT EXISTS analytics_daily (
+    day       TEXT PRIMARY KEY,
+    pageviews INTEGER NOT NULL,
+    visitors  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS analytics_dimension_daily (
+    day       TEXT NOT NULL,
+    dimension TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    pageviews INTEGER NOT NULL,
+    visitors  INTEGER NOT NULL,
+    PRIMARY KEY(day, dimension, value)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_dimension_day
+    ON analytics_dimension_daily(dimension, day);
 """
 
 
@@ -251,6 +286,25 @@ def prune_history(history_days=HISTORY_RETENTION_DAYS,
             "DELETE FROM collect_log WHERE started_at < ?", (log_cutoff,)
         ).rowcount
     return snapshots, logs
+
+
+def prune_analytics(detail_days, aggregate_days):
+    """清理访问统计明细和长期聚合，返回各表删除行数。"""
+    today = datetime.now().date()
+    detail_cutoff = (today - timedelta(days=detail_days - 1)).isoformat()
+    aggregate_cutoff = (today - timedelta(days=aggregate_days - 1)).isoformat()
+    with get_conn() as conn:
+        details = conn.execute(
+            "DELETE FROM analytics_visitor_day WHERE day < ?", (detail_cutoff,)
+        ).rowcount
+        daily = conn.execute(
+            "DELETE FROM analytics_daily WHERE day < ?", (aggregate_cutoff,)
+        ).rowcount
+        dimensions = conn.execute(
+            "DELETE FROM analytics_dimension_daily WHERE day < ?",
+            (aggregate_cutoff,),
+        ).rowcount
+    return details, daily, dimensions
 
 
 if __name__ == "__main__":

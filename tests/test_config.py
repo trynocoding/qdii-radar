@@ -1,8 +1,10 @@
 import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
-from config import _env_float, _env_int
+from config import _env_bool, _env_float, _env_int
 
 
 class TestPerformanceConfig(unittest.TestCase):
@@ -29,6 +31,26 @@ class TestPerformanceConfig(unittest.TestCase):
                     os.environ, {name: value}, clear=False):
                 with self.assertRaises(ValueError):
                     parser(name, 1, **kwargs)
+
+    def test_boolean_values_are_explicit(self):
+        for raw, expected in (("1", True), ("true", True), ("0", False),
+                              ("off", False)):
+            with self.subTest(raw=raw), patch.dict(
+                    os.environ, {"TEST_BOOL": raw}, clear=False):
+                self.assertEqual(_env_bool("TEST_BOOL"), expected)
+        with patch.dict(os.environ, {"TEST_BOOL": "maybe"}, clear=False):
+            with self.assertRaises(ValueError):
+                _env_bool("TEST_BOOL")
+
+    def test_enabled_analytics_requires_long_secret(self):
+        env = os.environ.copy()
+        env.update({"ANALYTICS_ENABLED": "1", "ANALYTICS_SECRET": "short"})
+        result = subprocess.run(
+            [sys.executable, "-c", "import config"], env=env,
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ANALYTICS_SECRET", result.stderr)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 复制应用代码
-COPY app.py config.py db.py quota_store.py scheduler.py ./
+COPY app.py analytics.py config.py db.py quota_store.py scheduler.py ./
 COPY collectors/ ./collectors/
 COPY templates/ ./templates/
 COPY scripts/ ./scripts/

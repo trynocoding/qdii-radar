@@ -32,6 +32,19 @@ def _env_float(name, default, *, minimum_exclusive=None):
     return value
 
 
+def _env_bool(name, default=False):
+    """读取布尔环境变量，仅接受常见且无歧义的取值。"""
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} 必须是 0/1 或 true/false，当前值: {raw!r}")
+
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("QDII_DATA_DIR", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -134,3 +147,24 @@ STALE_THRESHOLD_MINUTES = 45
 # quota_snapshots 已改为仅记录状态/额度变化；保留两年足够覆盖长期趋势。
 HISTORY_RETENTION_DAYS = 730
 COLLECT_LOG_RETENTION_DAYS = 180
+
+# ---- 第一方访问统计 ----
+# 默认关闭，避免未配置密钥时意外开始处理访问数据。直接经 Caddy 暴露的部署
+# 使用本地 GeoLite2 City 或兼容 MMDB；缺库时仅地域降级为“未知”，
+# PV/UV 仍可统计。provider 名称表示读取格式，不限定数据库供应商。
+ANALYTICS_ENABLED = _env_bool("ANALYTICS_ENABLED", False)
+ANALYTICS_SECRET = os.getenv("ANALYTICS_SECRET", "")
+if ANALYTICS_ENABLED and len(ANALYTICS_SECRET.encode("utf-8")) < 32:
+    raise ValueError("ANALYTICS_ENABLED=1 时 ANALYTICS_SECRET 至少需要 32 字节")
+ANALYTICS_GEO_PROVIDER = os.getenv("ANALYTICS_GEO_PROVIDER", "none").strip().lower()
+if ANALYTICS_GEO_PROVIDER not in {"none", "maxmind"}:
+    raise ValueError("ANALYTICS_GEO_PROVIDER 仅支持 none/maxmind")
+ANALYTICS_MMDB_PATH = Path(os.getenv(
+    "ANALYTICS_MMDB_PATH", DATA_DIR / "GeoLite2-City.mmdb"
+))
+ANALYTICS_DETAIL_RETENTION_DAYS = _env_int(
+    "ANALYTICS_DETAIL_RETENTION_DAYS", 35, minimum=35
+)
+ANALYTICS_AGGREGATE_RETENTION_DAYS = _env_int(
+    "ANALYTICS_AGGREGATE_RETENTION_DAYS", 365, minimum=35
+)

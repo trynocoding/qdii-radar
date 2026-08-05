@@ -12,6 +12,8 @@ Group=qdii
 WorkingDirectory=/opt/qdii-radar
 Environment=PYTHONUNBUFFERED=1
 Environment=QDII_DOCS=0
+# 访问统计开关、密钥和 MMDB 路径从 root 管理的环境文件读取。
+EnvironmentFile=-/etc/qdii-radar.env
 # 仅监听本机回环, 不直接暴露公网; 公网入口统一走前置 Caddy 反代
 Environment=QDII_HOST=127.0.0.1
 ExecStart=/opt/qdii-radar/.venv/bin/python app.py

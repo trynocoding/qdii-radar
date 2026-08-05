@@ -5,6 +5,9 @@ from pathlib import Path
 TEMPLATE = (
     Path(__file__).resolve().parent.parent / "templates" / "index.html"
 ).read_text(encoding="utf-8")
+ANALYTICS_TEMPLATE = (
+    Path(__file__).resolve().parent.parent / "templates" / "analytics.html"
+).read_text(encoding="utf-8")
 
 
 class TestSearchTemplateContract(unittest.TestCase):
@@ -67,6 +70,16 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("主源：天天基金代销", TEMPLATE)
         self.assertIn("可信覆盖数", TEMPLATE)
         self.assertIn("相关官方公告", TEMPLATE)
+
+    def test_pageview_beacon_is_single_page_event_and_has_privacy_links(self):
+        self.assertIn("navigator.sendBeacon('/api/analytics/pageview'", TEMPLATE)
+        self.assertIn("{path:'/', referrer:document.referrer||''}", TEMPLATE)
+        self.assertIn('href="/analytics"', TEMPLATE)
+        self.assertIn('href="/privacy"', TEMPLATE)
+
+    def test_analytics_page_attributes_free_geo_database(self):
+        self.assertIn('href="https://db-ip.com"', ANALYTICS_TEMPLATE)
+        self.assertIn("IP Geolocation by DB-IP", ANALYTICS_TEMPLATE)
 
 
 if __name__ == "__main__":
