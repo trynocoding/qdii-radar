@@ -31,6 +31,15 @@ class TestSearchTemplateContract(unittest.TestCase):
             TEMPLATE,
         )
 
+    def test_search_refresh_keeps_existing_rows_until_response_arrives(self):
+        self.assertIn("const hasRenderedResults = tbody.dataset.loaded === 'true'", TEMPLATE)
+        self.assertIn("tbody.dataset.loaded = 'true'", TEMPLATE)
+        self.assertIn("if(!hasRenderedResults){", TEMPLATE)
+
+    def test_search_summary_line_is_not_rendered(self):
+        self.assertNotIn('id="list-meta"', TEMPLATE)
+        self.assertNotIn("applied.join(' · ')", TEMPLATE)
+
     def test_share_classes_are_built_from_current_stats(self):
         self.assertIn("syncShareClassOptions(r.share_class_dist||[])", TEMPLATE)
         self.assertIn("value==='-' ? '无标识'", TEMPLATE)

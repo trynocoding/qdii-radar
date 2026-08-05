@@ -325,7 +325,6 @@
     </select>
     <button type="button" class="btn" id="search-btn">搜索</button>
   </div>
-  <div id="list-meta" class="muted" style="margin:0 0 8px;min-height:16px;font-size:12px"></div>
   <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>官网信息</th><th>采集时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
   <div class="pager" id="list-pager" aria-label="基金检索分页"></div>
@@ -779,9 +778,6 @@ async function loadDashboard(prefetched=null){
   }
 }
 
-const QUICK_FILTER_LABELS = {
-  nasdaq100:'纳斯达克100', nasdaq:'纳斯达克', sp500:'标普500', sp:'标普'
-};
 const SEARCH_PAGE_SIZE = 20;
 let activeQuickFilter = '';
 let searchRequestId = 0;
@@ -820,10 +816,13 @@ async function search(page=1, prefetched=null){
   const status = document.getElementById('status').value;
   const sort = document.getElementById('sort').value;
   const offset = (page-1)*SEARCH_PAGE_SIZE;
-  const meta = document.getElementById('list-meta');
   const tbody = document.getElementById('list-tbody');
-  if(meta) meta.innerHTML = '<span class="muted">加载中…</span>';
-  tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
+  const table = document.getElementById('list-table');
+  const hasRenderedResults = tbody.dataset.loaded === 'true';
+  table.setAttribute('aria-busy', 'true');
+  if(!hasRenderedResults){
+    tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
+  }
   try{
     const params = new URLSearchParams({
       q, quick:activeQuickFilter||'', share_class:sc, status, sort,
@@ -838,6 +837,7 @@ async function search(page=1, prefetched=null){
     if(requestId !== searchRequestId) return;
     expandedCode = null;
     const items = r.items||[];
+    table.setAttribute('aria-busy', 'false');
     tbody.innerHTML =
       items.map(i => `<tr class="data-row" tabindex="0" data-code="${esc(i.code)}" aria-label="${esc(i.code+' '+i.name)} 详情">
         <td class="code">${i.code}</td>
@@ -848,24 +848,18 @@ async function search(page=1, prefetched=null){
         <td class="limit-val">${fmtLimit(i)}</td>
         <td class="limit-val">${fmtGf(i)}</td>
         <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+    tbody.dataset.loaded = 'true';
     const total = r.total_count!=null? r.total_count : items.length;
     const totalPages = Math.max(1, Math.ceil(total/SEARCH_PAGE_SIZE));
     if(total>0 && page>totalPages){ search(totalPages); return; }
     renderPager('list-pager', page, total, SEARCH_PAGE_SIZE, 'search');
-    if(meta){
-      const applied = [];
-      if(q) applied.push(`关键词：${esc(q)}`);
-      if(activeQuickFilter) applied.push(`指数：${QUICK_FILTER_LABELS[activeQuickFilter]}`);
-      if(sc) applied.push(`份额：${esc(document.getElementById('share_class').selectedOptions[0].textContent)}`);
-      if(status) applied.push(`状态：${esc(document.getElementById('status').selectedOptions[0].textContent)}`);
-      applied.push(`排序：${esc(document.getElementById('sort').selectedOptions[0].textContent)}`);
-      meta.innerHTML = `共 <b>${total}</b> 条 · 第 ${page}/${totalPages} 页 · ${applied.join(' · ')}`;
-    }
   }catch(e){
     if(requestId !== searchRequestId) return;
-    if(meta) meta.innerHTML = '<span style="color:var(--red)">加载失败,请稍后重试</span>';
-    document.getElementById('list-pager').innerHTML = '';
-    tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
+    table.setAttribute('aria-busy', 'false');
+    if(!hasRenderedResults){
+      document.getElementById('list-pager').innerHTML = '';
+      tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
+    }
   }
 }
 
