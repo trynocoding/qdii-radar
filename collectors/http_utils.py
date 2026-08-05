@@ -1,6 +1,6 @@
 """统一 HTTP 采集工具: 带退避重试的 GET。
 
-仅对可恢复错误重试(连接错误 / 超时 / 429 / 5xx), 4xx 立即放弃;
+仅对可恢复请求错误、429 和 5xx 重试，其他 4xx 立即放弃；
 指数退避 + 抖动, 尊重 Retry-After。返回 response 或 None。
 
 各采集器原先各自实现“固定 sleep(2) 重试 MAX_RETRY 次”, 存在两个问题:
@@ -35,11 +35,11 @@ def _retry_after_seconds(response):
         return None  # HTTP-date 形式不解析, 交由退避兜底
 
 
-def http_get(url, *, headers=None, params=None, timeout=REQUEST_TIMEOUT,
-             max_retry=MAX_RETRY, session=None):
-    """带退避重试的 GET。
+def _http_request(method, url, *, headers=None, params=None, data=None,
+                  timeout=REQUEST_TIMEOUT, max_retry=MAX_RETRY, session=None):
+    """带退避重试的公开 HTTP 请求。
 
-    - 连接错误 / 超时 / 429 / 5xx: 可恢复, 退避后重试(429/5xx 优先用 Retry-After)
+    - requests 请求异常 / 429 / 5xx: 可恢复, 退避后重试(429/5xx 优先用 Retry-After)
     - 其他 4xx: 不可恢复, 立即返回 None
     - 2xx / 3xx: 返回 response
     重试耗尽返回 None。
@@ -50,8 +50,9 @@ def http_get(url, *, headers=None, params=None, timeout=REQUEST_TIMEOUT,
     for i in range(max_retry + 1):
         retry_delay = None
         try:
-            r = sess.get(url, headers=hdrs, params=params, timeout=timeout)
-        except (requests.ConnectionError, requests.Timeout) as e:
+            r = sess.request(method, url, headers=hdrs, params=params, data=data,
+                             timeout=timeout)
+        except requests.RequestException as e:
             last_reason = f"网络异常: {e!s}"
             retry_delay = _backoff_seconds(i)
         else:
@@ -60,7 +61,8 @@ def http_get(url, *, headers=None, params=None, timeout=REQUEST_TIMEOUT,
             if r.status_code == 429 or 500 <= r.status_code < 600:
                 last_reason = f"HTTP {r.status_code}"
                 ra = _retry_after_seconds(r)
-                retry_delay = ra if ra is not None else _backoff_seconds(i)
+                retry_delay = (min(60.0, max(0.0, ra)) if ra is not None
+                               else _backoff_seconds(i))
             else:
                 log.warning("HTTP %d 不可恢复, 放弃 %s", r.status_code, url)
                 return None
@@ -68,3 +70,15 @@ def http_get(url, *, headers=None, params=None, timeout=REQUEST_TIMEOUT,
             time.sleep(retry_delay)
     log.warning("请求最终失败(重试 %d 次) %s: %s", max_retry, url, last_reason)
     return None
+
+
+def http_get(url, *, headers=None, params=None, timeout=REQUEST_TIMEOUT,
+             max_retry=MAX_RETRY, session=None):
+    return _http_request("GET", url, headers=headers, params=params, timeout=timeout,
+                         max_retry=max_retry, session=session)
+
+
+def http_post(url, *, headers=None, params=None, data=None, timeout=REQUEST_TIMEOUT,
+              max_retry=MAX_RETRY, session=None):
+    return _http_request("POST", url, headers=headers, params=params, data=data,
+                         timeout=timeout, max_retry=max_retry, session=session)

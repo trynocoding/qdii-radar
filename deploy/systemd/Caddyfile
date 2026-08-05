@@ -2,10 +2,20 @@
 #
 # 用法:
 #   1. 安装 caddy (install.sh 会输出对应发行版的安装命令; 或见 https://caddyserver.com/docs/install)
-#   2. 把下面 qdii.example.com 改为指向本机的域名
-#   3. sudo cp Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#   2. 通过 systemd EnvironmentFile 设置 QDII_DOMAIN 与 QDII_PASSWORD_HASH
+#   3. 从主 Caddyfile 导入本文件并 reload；完整步骤见 deploy/README.md
 #   Caddy 会自动签发并续期 Let's Encrypt 证书, 终止 TLS 后反代到本机 127.0.0.1:8000。
-qdii.example.com {
+{$QDII_DOMAIN} {
 	encode gzip
+	basic_auth {
+		qdii {$QDII_PASSWORD_HASH}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	log
 	reverse_proxy 127.0.0.1:8000
 }

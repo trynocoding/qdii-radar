@@ -4,7 +4,6 @@ import re
 import sys
 import time
 import logging
-from datetime import datetime
 
 import requests
 from bs4 import BeautifulSoup
@@ -15,6 +14,7 @@ from config import (  # noqa: E402
 )
 from db import get_conn  # noqa: E402
 from collectors.http_utils import http_get  # noqa: E402
+from quota_store import save_observation  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -122,35 +122,12 @@ def parse_manager(html):
     return None
 
 
-def detect_anomaly(cur, code, source, new_limit):
-    """检测限额突变：与上一条非空快照相比数量级跳变(>50倍)则标记异常。
-    暂停<->恢复不算异常。返回 1=异常, 0=正常。"""
-    if new_limit is None:
-        return 0
-    cur.execute(
-        "SELECT daily_limit_yuan FROM quota_snapshots "
-        "WHERE fund_code=? AND source=? AND daily_limit_yuan IS NOT NULL "
-        "ORDER BY collected_at DESC LIMIT 1",
-        (code, source),
-    )
-    row = cur.fetchone()
-    if not row or row[0] is None:
-        return 0
-    prev = row[0]
-    if prev == 0 or new_limit == 0:
-        return 0  # 暂停/恢复
-    if prev > 0 and new_limit > 0:
-        ratio = max(prev, new_limit) / min(prev, new_limit)
-        return 1 if ratio > 50 else 0
-    return 0
-
-
-def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL):
-    """采集给定基金代码列表的限额快照。返回 (success, fail)"""
-    now = datetime.now().isoformat(timespec="seconds")
+def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL,
+                  run_id=None):
+    """采集个人场外申购额度。返回 (success, no_data, fail)。"""
     session = requests.Session()
     total = len(codes)
-    success = fail = 0
+    success = no_data = fail = 0
     for i, code in enumerate(codes, 1):
         html = fetch_html(code, session)
         parsed = parse_trade_status(html) if html else None
@@ -159,29 +136,21 @@ def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL)
             log.warning("解析失败 %s", code)
         else:
             manager = parse_manager(html)
-            with get_conn() as conn:
-                cur = conn.cursor()
-                anomaly = detect_anomaly(cur, code, source, parsed["daily_limit_yuan"])
-                cur.execute(
-                    "INSERT INTO quota_snapshots "
-                    "(fund_code, source, subscribe_status, daily_limit_yuan, "
-                    " daily_limit_raw, raw_text, collected_at, is_anomaly) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (code, source, parsed["subscribe_status"],
-                     parsed["daily_limit_yuan"], parsed["daily_limit_raw"],
-                     parsed["raw_text"], now, anomaly),
-                )
-                if manager:
-                    cur.execute(
-                        "UPDATE funds SET manager=? WHERE code=?",
-                        (manager, code),
-                    )
-            success += 1
+            outcome = save_observation(code, source, parsed, run_id=run_id)
+            if outcome == "no_data":
+                no_data += 1
+            else:
+                success += 1
+            if manager:
+                with get_conn() as conn:
+                    conn.execute("UPDATE funds SET manager=? WHERE code=?", (manager, code))
         if i % 50 == 0:
-            log.info("限额采集进度 %d/%d (成功%d 失败%d)", i, total, success, fail)
+            log.info("限额采集进度 %d/%d (成功%d 无数据%d 失败%d)",
+                     i, total, success, no_data, fail)
         if i < total and interval:
             time.sleep(interval)
-    return success, fail
+    session.close()
+    return success, no_data, fail
 
 
 if __name__ == "__main__":

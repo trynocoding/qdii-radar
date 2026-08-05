@@ -1,8 +1,8 @@
 """易方达基金官网直销限额采集器(两步式日期驱动)。
 
 易方达接口分渠道返回限额(非直销机构=代销, 网上直销/直销中心=官网直销),
-取"网上直销"渠道(个人在官网/APP 直销)的限额作为官网直销额度, 作为天天基金
-代销源的独立校验源。部分基金"分开控"时官网与代销额度可能不同(官网通常更高)。
+取"网上直销"渠道(个人在官网/APP 直销)的限额作为官网直销额度。部分基金
+"分开控"时官网与代销额度可能不同。
 
 两步调用:
   1. GET /tradestatus/{code}/dates        -> 取最新交易日(data 数组末位)
@@ -23,7 +23,6 @@ import re
 import json
 import time
 import logging
-from datetime import datetime
 
 import requests
 
@@ -32,8 +31,8 @@ from config import (  # noqa: E402
     EFUNDS_DATES_URL, EFUNDS_STATUS_URL, UNIT_MULTIPLIER, SOURCE_EFUNDS,
 )
 from db import get_conn  # noqa: E402
-from collectors.quota import detect_anomaly  # noqa: E402
 from collectors.http_utils import http_get  # noqa: E402
+from quota_store import save_observation  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -88,10 +87,11 @@ def parse_efunds(data):
         return {"subscribe_status": "无数据", "daily_limit_yuan": None,
                 "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False)}
 
-    # 取网上直销(官网直销)渠道; 兜底取第一个
+    # 只接受网上直销；缺失时不能把“非直销机构”误标成官网直销。
     ch = next((x for x in individual if x.get("agencyName") == _DIRECT_CHANNEL), None)
     if ch is None:
-        ch = individual[0]
+        return {"subscribe_status": "无数据", "daily_limit_yuan": None,
+                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False)}
     raw_text = json.dumps(ch, ensure_ascii=False)
 
     sub = ch.get("subscription")
@@ -124,20 +124,20 @@ def get_efunds_codes():
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT code FROM funds "
-            "WHERE is_qdii=1 AND currency='人民币' AND name NOT LIKE '%后端%' "
+            "WHERE is_qdii=1 AND active=1 AND trade_mode='otc' "
+            "AND currency='人民币' AND name NOT LIKE '%后端%' "
             "AND (manager='易方达基金' OR (manager IS NULL AND name LIKE '易方达%')) "
             "ORDER BY code"
         ).fetchall()
     return [r[0] for r in rows]
 
 
-def collect_efunds(codes=None, interval=1):
-    """采集易方达官网限额快照。返回 (success, fail)"""
+def collect_efunds(codes=None, interval=1, run_id=None):
+    """采集易方达官网个人网上直销限额。返回 (success, no_data, fail)。"""
     codes = codes if codes is not None else get_efunds_codes()
-    now = datetime.now().isoformat(timespec="seconds")
     session = requests.Session()
     total = len(codes)
-    success = fail = 0
+    success = no_data = fail = 0
     for i, code in enumerate(codes, 1):
         data = fetch_efunds_status(code, session)
         parsed = parse_efunds(data) if data is not None else None
@@ -145,25 +145,20 @@ def collect_efunds(codes=None, interval=1):
             fail += 1
             log.warning("易方达限额解析失败 %s", code)
         else:
-            with get_conn() as conn:
-                cur = conn.cursor()
-                anomaly = detect_anomaly(cur, code, SOURCE_EFUNDS, parsed["daily_limit_yuan"])
-                cur.execute(
-                    "INSERT INTO quota_snapshots "
-                    "(fund_code, source, subscribe_status, daily_limit_yuan, "
-                    " daily_limit_raw, raw_text, collected_at, is_anomaly) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (code, SOURCE_EFUNDS, parsed["subscribe_status"],
-                     parsed["daily_limit_yuan"], parsed["daily_limit_raw"],
-                     parsed["raw_text"], now, anomaly),
-                )
-            success += 1
+            outcome = save_observation(code, SOURCE_EFUNDS, parsed, run_id=run_id)
+            if outcome == "no_data":
+                no_data += 1
+            else:
+                success += 1
         if i % 10 == 0:
-            log.info("易方达限额采集进度 %d/%d (成功%d 失败%d)", i, total, success, fail)
+            log.info("易方达限额采集进度 %d/%d (成功%d 无数据%d 失败%d)",
+                     i, total, success, no_data, fail)
         if i < total and interval:
             time.sleep(interval)
-    log.info("易方达限额采集完成: 共 %d 只, 成功 %d, 失败 %d", total, success, fail)
-    return success, fail
+    session.close()
+    log.info("易方达限额采集完成: 共 %d 只, 成功 %d, 无数据 %d, 失败 %d",
+             total, success, no_data, fail)
+    return success, no_data, fail
 
 
 if __name__ == "__main__":
@@ -175,3 +170,4 @@ if __name__ == "__main__":
         p = parse_efunds(fetch_efunds_status(c, session))
         print(f"  {c}  -> {p['subscribe_status']}/{p['daily_limit_yuan']} ({p['daily_limit_raw']})")
         time.sleep(0.5)
+    session.close()

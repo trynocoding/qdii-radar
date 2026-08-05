@@ -1,10 +1,11 @@
 """QDII 额度雷达 - 全局配置"""
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
-DB_PATH = DATA_DIR / "qdii-radar.db"
+DATA_DIR = Path(os.getenv("QDII_DATA_DIR", BASE_DIR / "data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = Path(os.getenv("QDII_DB_PATH", DATA_DIR / "qdii-radar.db"))
 
 # ---- 数据源：天天基金(代销) ----
 FUNDCODE_URL = "https://fund.eastmoney.com/js/fundcode_search.js"
@@ -13,7 +14,7 @@ SOURCE_EASTMONEY = "eastmoney"
 
 # ---- 数据源：广发基金官网(直销) ----
 # 官网直销限额接口，返回 JSON {"MAX_ALLOT_BALA":"5",...}，与代销执行同一限购公告，
-# 作为 L1 天天基金的独立校验源，并可补全代销页解析失败的限额数值。
+# 记录官网个人直销渠道，与天天基金代销渠道并列展示。
 GF_LIMIT_URL = "https://www.gffunds.com.cn/api/v1/funds/fund-person-limit.shtml?fundcode={code}"
 SOURCE_GUANGFA = "guangfa"
 
@@ -29,6 +30,13 @@ SOURCE_BOSERA = "bosera"
 EFUNDS_DATES_URL = "https://api.efunds.com.cn/xcowch/front/fund/tradestatus/{code}/dates"
 EFUNDS_STATUS_URL = "https://api.efunds.com.cn/xcowch/front/fund/tradestatus/{code}"
 SOURCE_EFUNDS = "yifangda"
+
+# ---- 中国证监会基金电子披露网站(官方公告证据层) ----
+# 该平台当前公开页面仍通过 HTTP 提供；这里只采集公开公告元数据和原文链接，
+# 不把公告标题自动推断成额度，以免丢失个人/机构、渠道和累计范围等关键语义。
+CSRC_EID_BASE_URL = "http://eid.csrc.gov.cn"
+CSRC_EID_INTERVAL = 0.5
+SOURCE_CSRC_EID = "csrc_eid"
 
 # ---- 来源展示名(业务语义) ----
 # eastmoney 域名实为东方财富旗下"天天基金"代销渠道数据,故对外展示为"天天基金(代销)";
@@ -53,7 +61,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 REQUEST_TIMEOUT = 20
 # 单只基金限额采集间隔(秒)，控制对源站压力。
-# 全量约 740 只 × 2s ≈ 25 分钟，可在一小时内完成一轮。
+# 场外人民币 QDII 数量随清单变化；2 秒间隔可控制源站压力。
 QUOTA_FETCH_INTERVAL = 2
 # 广发官网接口轻量，间隔 1s 即可；广发旗下 QDII 约 30 只，一轮 < 1 分钟。
 GF_FETCH_INTERVAL = 1
@@ -80,9 +88,14 @@ TREND_DAYS = 7
 TREND_TOP = 8
 
 # ---- 过期判定 ----
-# 主源(代销)单轮全量采集约 25 分钟(740 只 × 2s),交易时段每小时一轮。
+# 主源(代销)在交易时段每小时一轮。
 # 某基金最近成功快照早于"主源本轮基准 − 此阈值"视为本轮未成功采集(已过期)。
 # 以主源 MAX(collected_at) 为基准而非当前时间:scheduler 仅交易时段运行,
 # 用当前时间会在收盘/夜间把全库误判为过期。45 分钟 > 单轮时长(不误判同轮先采的),
 # < 60 分钟(两轮间隔,能识别上一轮失败的)。
 STALE_THRESHOLD_MINUTES = 45
+
+# ---- 数据保留 ----
+# quota_snapshots 已改为仅记录状态/额度变化；保留两年足够覆盖长期趋势。
+HISTORY_RETENTION_DAYS = 730
+COLLECT_LOG_RETENTION_DAYS = 180

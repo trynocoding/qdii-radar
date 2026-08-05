@@ -1,220 +1,93 @@
-# QDII 额度雷达 - 部署指南
+# QDII 额度雷达部署指南
 
-本项目需要长期运行两个进程：
+生产环境运行 Web 与调度器两个进程，共享单机 SQLite。推荐一台靠近数据源的 Linux 主机；Web 不应直接暴露，公网入口统一经过 Caddy HTTPS 与 Basic Auth。
 
-| 进程 | 命令 | 作用 |
-|---|---|---|
-| Web 服务 | `python app.py` | FastAPI 查询服务，本机监听 `127.0.0.1:8000`，经 Caddy 反代对外 |
-| 调度器 | `python scheduler.py serve` | APScheduler 定时采集，交易时段每小时跑 |
+## 通用准备
 
-数据存储为本地 SQLite 文件 `data/qdii-radar.db`，需持久化。
+- Python 3.12+（systemd 方案）或 Docker Compose
+- 域名 A/AAAA 记录已指向服务器
+- 防火墙只开放 80/443，不开放 8000
+- `data/` 位于本地持久磁盘；不要放在 NFS 或多主机共享卷
 
-> **服务器位置**：采集目标是天天基金 / 广发 / 博时 / 易方达等**中国基金网站**，
-> 建议部署在**国内 VPS**（阿里云 / 腾讯云轻量，2C2G 即可），访问稳定。
-> 海外服务器容易被源站风控限流。
-
-两套方案均以**非 root** 身份运行，并内置 **Caddy** 反向代理终止 TLS（自动 Let's Encrypt 证书）。二选一即可。
-
----
-
-## 前置准备
-
-1. 一台国内 Linux 服务器（Ubuntu / Debian / CentOS 均可）。
-2. 放行 `80`/`443` 端口（云厂商安全组 + 服务器防火墙）；`8000` 仅本机回环，**不要**放行。
-3. 准备一个指向服务器的域名（Caddy 据此自动签发证书）。
-4. 安装 Git：`apt install -y git`（或 `yum install -y git`）。
-5. 拉取代码：
-   ```bash
-   git clone <你的仓库地址> /opt/qdii-radar
-   cd /opt/qdii-radar
-   ```
-6. 系统时区可选设为北京时间（调度器代码已硬编码 `Asia/Shanghai`，不依赖系统时区，但设了日志更直观）：
-   ```bash
-   timedatectl set-timezone Asia/Shanghai
-   ```
-
----
-
-## 方案一：systemd（推荐，自用单机最省心）
-
-systemd 是 Linux 原生服务管理器，崩溃自动重启、日志走 journald。
-
-### 一键安装
+首次启动后执行一次清单与小批额度采集：
 
 ```bash
-cd /opt/qdii-radar
-sudo ./deploy/systemd/install.sh
+python scheduler.py fundlist
+python scheduler.py quota --limit 20
 ```
 
-脚本会自动完成：拷贝代码 -> 创建虚拟环境 -> 安装依赖 -> 初始化数据库 -> 创建低权限用户 `qdii` 并接管目录 -> 注册并启动两个 systemd 服务 -> 配置 Caddy 反代。
+确认结果后再运行完整 `quota`。官方公告可用 `python scheduler.py announcements --limit 20` 小批验证。
 
-服务以 `qdii` 身份运行（**非 root**），Web 仅监听 `127.0.0.1:8000`，公网经 Caddy 终止 TLS 后反代；unit 文件已带 `ProtectSystem=strict` / `NoNewPrivileges` 等硬化项。
-
-> 若已把代码 clone 到 `/opt/qdii-radar`，脚本会原地安装；clone 到别处时可传参指定目录：
-> `sudo ./deploy/systemd/install.sh /srv/qdii`
-
-> 若脚本未检测到 Caddy，会打印对应发行版的安装命令；安装后把 `/etc/caddy/Caddyfile` 中的域名改为你的域名，`sudo systemctl reload caddy` 即可。
-
-### 常用命令
+## 方案一：systemd（推荐）
 
 ```bash
-# 查看状态
-systemctl status qdii-web qdii-scheduler
+sudo ./deploy/systemd/install.sh /opt/qdii-radar
+```
 
-# 实时查看日志
-journalctl -u qdii-web -f
+脚本创建低权限用户 `qdii`，启动 `qdii-web`、`qdii-scheduler` 和每日备份 timer。应用代码归 root，只允许 `qdii` 写 `data/` 与 `/var/backups/qdii-radar`。脚本不会覆盖服务器已有的 Caddy 主配置，而是写出 `/etc/caddy/qdii-radar.Caddyfile.example`。
+
+配置 Caddy：
+
+1. 运行 `caddy hash-password`，按提示输入访问密码并保存输出哈希；不要把明文密码写入配置或命令历史。
+2. 将模板复制为 `/etc/caddy/qdii-radar.Caddyfile`，在主 `/etc/caddy/Caddyfile` 中加入 `import /etc/caddy/qdii-radar.Caddyfile`。
+3. 创建 root 可写的 Caddy 环境文件，设置 `QDII_DOMAIN` 和 `QDII_PASSWORD_HASH`；通过 Caddy systemd drop-in 的 `EnvironmentFile=` 加载它，并限制文件权限。
+4. 执行 `sudo systemctl daemon-reload && sudo systemctl restart caddy`，再检查 `journalctl -u caddy`。
+
+常用检查：
+
+```bash
+systemctl status qdii-web qdii-scheduler qdii-backup.timer
+curl http://127.0.0.1:8000/health/live
+curl http://127.0.0.1:8000/health/ready
 journalctl -u qdii-scheduler -f
-
-# 重启 / 停止 / 启动
-sudo systemctl restart qdii-web qdii-scheduler
-sudo systemctl stop   qdii-web qdii-scheduler
-sudo systemctl start  qdii-web qdii-scheduler
-
-# 临时手动采集一次（不影响定时任务）
-cd /opt/qdii-radar && sudo -u qdii .venv/bin/python scheduler.py quota
+systemctl list-timers qdii-backup.timer
 ```
 
-### 更新代码
+更新时重新运行安装脚本即可。它排除现有数据库、WAL/SHM 文件，不会用代码目录中的空库覆盖运行数据。
 
-```bash
-cd /opt/qdii-radar
-git pull
-.venv/bin/pip install -r requirements.txt   # 依赖若有变更
-sudo chown -R qdii:qdii .                   # 新文件归 qdii
-sudo systemctl restart qdii-web qdii-scheduler
+## 方案二：Docker Compose
+
+生成 Caddy 密码哈希并写入仅管理员可读的 `.env`：
+
+```dotenv
+QDII_DOMAIN=qdii.example.com
+QDII_PASSWORD_HASH='$2a$14$replace_with_caddy_hash'
 ```
 
-### 卸载
+随后执行：
 
 ```bash
-sudo systemctl disable --now qdii-web qdii-scheduler
-sudo rm /etc/systemd/system/qdii-web.service /etc/systemd/system/qdii-scheduler.service
-sudo systemctl daemon-reload
-sudo userdel qdii   # 可选
-```
-
----
-
-## 方案二：Docker Compose（环境隔离、可移植）
-
-把 Caddy、Web 与调度器拆成三个容器，共享同一 `data` 卷持久化 SQLite。
-
-### 前置
-
-安装 Docker 与 Docker Compose 插件：
-```bash
-curl -fsSL https://get.docker.com | sh
-```
-
-### 启动
-
-```bash
-cd /opt/qdii-radar
-# 设置域名(Caddy 据此自动签发 Let's Encrypt 证书)
-export QDII_DOMAIN=qdii.example.com
-# 容器内 web/scheduler 以非 root(uid 1000)运行, 需授权 data 卷
-sudo chown -R 1000:1000 ./data
-docker compose up -d --build      # 构建并后台启动 caddy + web + scheduler
-```
-
-> 公网仅暴露 Caddy 的 80/443，`web` 的 8000 不映射到宿主机。
-> 未设 `QDII_DOMAIN` 时默认 localhost，Caddy 用内部 CA 自签（浏览器告警，仅本地验证）。
-
-### 首次初始化数据库
-
-镜像内 `db.py` 会自动建表（`CREATE TABLE IF NOT EXISTS`），首次启动即完成。
-如需显式初始化或重置，可：
-```bash
-docker compose exec web python db.py
-```
-
-### 常用命令
-
-```bash
-# 查看运行状态
-docker compose ps
-
-# 实时查看日志
-docker compose logs -f web
-docker compose logs -f scheduler
-docker compose logs -f caddy
-
-# 重启 / 停止 / 启动
-docker compose restart
-docker compose down
-docker compose up -d
-
-# 临时手动采集一次
-docker compose exec scheduler python scheduler.py quota
-```
-
-### 更新代码
-
-```bash
-cd /opt/qdii-radar
-git pull
+chmod 600 .env
+mkdir -p data
+sudo chown -R 1000:1000 data
 docker compose up -d --build
+docker compose ps
+docker compose logs -f scheduler
 ```
 
----
+Compose 不映射 Web 的 8000 端口，Web 和 scheduler 使用非 root、只读根文件系统，并各自带健康检查。bcrypt 哈希必须像上例一样使用单引号，避免 `$` 被插值；用 `docker compose config` 检查时不要把输出贴到工单或聊天中。
 
-## 运维说明
+## 备份与恢复
 
-### 备份与恢复
+systemd timer 使用 SQLite Online Backup API 创建一致性备份、执行 `quick_check`，默认保留 14 天：
 
-数据库已开启 WAL 模式（读不阻塞写，改善 web 读 + scheduler 写并发）。SQLite 为单文件，停服后直接复制即可冷备份：
 ```bash
-# systemd 方案
-cp /opt/qdii-radar/data/qdii-radar.db /backup/qdii-radar-$(date +%F).db
-
-# Docker 方案
-cp ./data/qdii-radar.db /backup/qdii-radar-$(date +%F).db
+sudo systemctl start qdii-backup.service
+ls -l /var/backups/qdii-radar
 ```
-恢复时停掉服务，替换文件后重启即可。**不要在服务运行时直接复制**（可能拿到写一半的文件）；如需热备份可用 `sqlite3 data/qdii-radar.db ".backup '/backup/x.db'"`（WAL 模式下推荐此方式，自动 checkpoint，无需关心 `-wal`/`-shm` 附属文件）。
 
-### 首次数据采集
+Docker 方案可由宿主机 cron/systemd timer 定期执行：
 
-部署完成后，看板与列表为空，需等调度器在交易时段自动采集，或手动触发一次全量：
 ```bash
-# systemd
-sudo -u qdii .venv/bin/python scheduler.py fundlist && sudo -u qdii .venv/bin/python scheduler.py quota
-
-# Docker
-docker compose exec scheduler python scheduler.py fundlist
-docker compose exec scheduler python scheduler.py quota
-```
-全量代销采集约 25 分钟（739 只 × 2s）。
-
-### HTTPS / 反向代理（已内置 Caddy）
-
-两套方案均已内置 Caddy 作为 TLS 反向代理，自动签发并续期 Let's Encrypt 证书，无需手动 certbot：
-
-- **Docker**：`docker compose` 自带 `caddy` 服务，设 `QDII_DOMAIN` 即可。
-- **systemd**：`install.sh` 自动写入 `/etc/caddy/Caddyfile`；未装 Caddy 时打印安装命令。
-
-Caddy 配置见 `Caddyfile`（根目录用于 Docker、`deploy/systemd/Caddyfile` 用于裸机），把域名改为你的即可。公网仅放行 80/443，Web 的 8000 仅本机回环，不直接暴露。
-
-### 开发时开启接口文档
-
-生产默认关闭 `/docs`、`/redoc`、`/openapi.json`（避免接口结构泄露）。本地开发需要 Swagger 时：
-```bash
-QDII_DOCS=1 python app.py          # 裸机
-docker compose exec -e QDII_DOCS=1 web sh -c 'python app.py'   # 容器(临时)
+docker compose exec -T scheduler python scripts/backup_db.py \
+  --output-dir /app/data/backups --keep-days 14
 ```
 
----
+不要在服务运行时直接 `cp` WAL 模式数据库。恢复前停止 Web 和调度器，保留当前文件，再用已通过完整性检查的备份替换数据库并恢复属主。
 
-## 两种方案对比
+## 运维边界
 
-| 维度 | systemd | Docker Compose |
-|---|---|---|
-| 依赖 | 仅 Python（系统自带） + Caddy | 需装 Docker（Caddy 走容器） |
-| 启动速度 | 快 | 略慢（首次构建镜像） |
-| 环境隔离 | 弱（依赖系统 Python） | 强（容器封闭） |
-| 迁移复现 | 需重装依赖 | 换机器直接 `compose up` |
-| 运行权限 | 非 root(qdii) + systemd 硬化 | 非 root(uid 1000) + cap_drop |
-| TLS | Caddy（systemd 服务） | Caddy（容器） |
-| 日志 | journald | `docker compose logs` |
-| 适合 | 长期自用、求简 | 重环境隔离 / 频繁迁移 |
-
-自用单机推荐 **systemd**；若服务器上还跑别的项目、想隔离环境，用 **Docker Compose**。
+- `/health/ready` 只证明 Web 可访问数据库；调度器健康检查还会识别卡住批次及长期无成功采集。
+- `collect_log.no_data` 与 `fail` 含义不同：前者通常是源页面缺字段，后者是请求或解析失败。突然大幅升高时应暂停自动结论并检查源站契约。
+- SQLite 适合当前单机部署。如果需要多副本 Web，可共享只读副本或先迁移 PostgreSQL；不要启动多个 scheduler 写同一 SQLite。
+- 生产默认关闭 API 文档。本地调试可用 `QDII_DOCS=1 python app.py`。

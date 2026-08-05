@@ -1,0 +1,16 @@
+[Unit]
+Description=QDII Radar - SQLite 在线备份
+After=qdii-scheduler.service
+
+[Service]
+Type=oneshot
+User=qdii
+Group=qdii
+WorkingDirectory=/opt/qdii-radar
+ExecStart=/opt/qdii-radar/.venv/bin/python scripts/backup_db.py --output-dir /var/backups/qdii-radar --keep-days 14
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/backups/qdii-radar
+CapabilityBoundingSet=

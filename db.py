@@ -1,7 +1,9 @@
-"""SQLite 数据库 schema 与连接管理"""
+"""SQLite 数据库 schema、幂等迁移与连接管理。"""
 import sqlite3
 from contextlib import contextmanager
-from config import DB_PATH
+from datetime import datetime, timedelta
+
+from config import COLLECT_LOG_RETENTION_DAYS, DB_PATH, HISTORY_RETENTION_DAYS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS funds (
@@ -14,10 +16,14 @@ CREATE TABLE IF NOT EXISTS funds (
     currency    TEXT,                      -- 币种: 人民币 / 非人民币(美元、港币现汇等)
     share_class TEXT,                      -- 份额类别: A/C/D/E/I/F/H/-(无标识)
     manager     TEXT,                      -- 基金管理人(公司简称, 来自 jbgk 页)
+    trade_mode  TEXT DEFAULT 'otc',        -- otc=场外申购; exchange=场内 ETF
+    active      INTEGER DEFAULT 1,         -- 是否仍在最新全量清单中
+    last_seen_at TEXT,                     -- 最近一次在全量清单中出现
+    eid_fund_id TEXT,                      -- 证监会电子披露平台内部基金 ID
     updated_at  TEXT                       -- 清单更新时间(ISO)
 );
 
--- 每次采集插入一条快照，形成时间序列，便于看额度变化历史
+-- 仅在状态或额度发生变化时追加快照，形成可审计时间序列。
 CREATE TABLE IF NOT EXISTS quota_snapshots (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     fund_code         TEXT NOT NULL,       -- 基金代码
@@ -27,23 +33,77 @@ CREATE TABLE IF NOT EXISTS quota_snapshots (
     daily_limit_raw   TEXT,                -- 限额原始文本, 如 "5元"/"100万元"
     raw_text          TEXT,                -- 交易状态整段原文, 便于追溯纠错
     collected_at      TEXT NOT NULL,       -- 采集时间(ISO)
-    is_anomaly        INTEGER DEFAULT 0    -- 异常标记: 限额突变待复核
+    is_anomaly        INTEGER DEFAULT 0,   -- 异常标记: 限额突变待复核
+    run_id            INTEGER,             -- 所属采集批次
+    channel           TEXT,                -- 渠道: distributor/direct-online 等
+    investor_type     TEXT DEFAULT 'individual',
+    operation         TEXT DEFAULT 'subscription',
+    observed_at       TEXT,                -- 单只基金实际观测时间
+    quality           TEXT DEFAULT 'confirmed'
 );
 CREATE INDEX IF NOT EXISTS idx_quota_code_src_time
     ON quota_snapshots(fund_code, source, collected_at);
+CREATE INDEX IF NOT EXISTS idx_quota_src_time
+    ON quota_snapshots(source, collected_at);
+CREATE INDEX IF NOT EXISTS idx_quota_anomaly_time
+    ON quota_snapshots(is_anomaly, collected_at);
+
+-- 每个基金/渠道的当前可信状态。历史表只存变化，避免小时级重复快照无限增长。
+CREATE TABLE IF NOT EXISTS quota_current (
+    fund_code         TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    channel           TEXT NOT NULL,
+    investor_type     TEXT NOT NULL DEFAULT 'individual',
+    operation         TEXT NOT NULL DEFAULT 'subscription',
+    subscribe_status  TEXT,
+    daily_limit_yuan  REAL,
+    daily_limit_raw   TEXT,
+    raw_text          TEXT,
+    observed_at       TEXT NOT NULL,
+    run_id            INTEGER,
+    quality           TEXT NOT NULL DEFAULT 'confirmed',
+    is_anomaly        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(fund_code, source, channel, investor_type, operation)
+);
+CREATE INDEX IF NOT EXISTS idx_current_src_time
+    ON quota_current(source, observed_at);
 
 -- 采集日志
 CREATE TABLE IF NOT EXISTS collect_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     task        TEXT NOT NULL,             -- fund_list / quota
+    source      TEXT,
     status      TEXT,                      -- ok / fail / partial
     total       INTEGER,
     success     INTEGER,
+    no_data     INTEGER DEFAULT 0,
     fail        INTEGER,
     started_at  TEXT,
     finished_at TEXT,
     message     TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_collect_task_id ON collect_log(task, id);
+
+-- 官方公告证据层：只保存可追溯元数据；结构化额度规则留空时不做猜测。
+CREATE TABLE IF NOT EXISTS official_announcements (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_key        TEXT NOT NULL UNIQUE,
+    fund_code         TEXT NOT NULL,
+    title             TEXT NOT NULL,
+    announcement_date TEXT,
+    url               TEXT NOT NULL,
+    source            TEXT NOT NULL DEFAULT 'csrc_eid',
+    relevant          INTEGER NOT NULL DEFAULT 1,
+    effective_at      TEXT,
+    channel_scope     TEXT,
+    investor_type     TEXT,
+    operation         TEXT,
+    subscribe_status  TEXT,
+    daily_limit_yuan  REAL,
+    fetched_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_announcement_fund_date
+    ON official_announcements(fund_code, announcement_date DESC);
 """
 
 
@@ -56,6 +116,64 @@ def _migrate(conn):
         conn.execute("ALTER TABLE funds ADD COLUMN share_class TEXT")
     if "manager" not in cols:
         conn.execute("ALTER TABLE funds ADD COLUMN manager TEXT")
+    if "trade_mode" not in cols:
+        conn.execute("ALTER TABLE funds ADD COLUMN trade_mode TEXT DEFAULT 'otc'")
+    if "active" not in cols:
+        conn.execute("ALTER TABLE funds ADD COLUMN active INTEGER DEFAULT 1")
+    if "last_seen_at" not in cols:
+        conn.execute("ALTER TABLE funds ADD COLUMN last_seen_at TEXT")
+    if "eid_fund_id" not in cols:
+        conn.execute("ALTER TABLE funds ADD COLUMN eid_fund_id TEXT")
+
+    snap_cols = {r[1] for r in conn.execute("PRAGMA table_info(quota_snapshots)")}
+    for name, ddl in {
+        "run_id": "INTEGER",
+        "channel": "TEXT",
+        "investor_type": "TEXT DEFAULT 'individual'",
+        "operation": "TEXT DEFAULT 'subscription'",
+        "observed_at": "TEXT",
+        "quality": "TEXT DEFAULT 'confirmed'",
+    }.items():
+        if name not in snap_cols:
+            conn.execute(f"ALTER TABLE quota_snapshots ADD COLUMN {name} {ddl}")
+
+    log_cols = {r[1] for r in conn.execute("PRAGMA table_info(collect_log)")}
+    if "source" not in log_cols:
+        conn.execute("ALTER TABLE collect_log ADD COLUMN source TEXT")
+    if "no_data" not in log_cols:
+        conn.execute("ALTER TABLE collect_log ADD COLUMN no_data INTEGER DEFAULT 0")
+
+    # 历史数据兼容：ETF 联接仍是场外基金；纯 ETF 归为场内并从产品主视图排除。
+    conn.execute(
+        "UPDATE funds SET trade_mode=CASE "
+        "WHEN UPPER(name) LIKE '%ETF%' AND name NOT LIKE '%联接%' THEN 'exchange' "
+        "ELSE 'otc' END"
+    )
+    conn.execute("UPDATE funds SET active=1 WHERE active IS NULL")
+    conn.execute("UPDATE funds SET last_seen_at=updated_at WHERE last_seen_at IS NULL")
+    conn.execute("UPDATE quota_snapshots SET channel=CASE WHEN source='eastmoney' "
+                 "THEN 'distributor' ELSE 'direct_online' END WHERE channel IS NULL")
+    conn.execute("UPDATE quota_snapshots SET observed_at=collected_at WHERE observed_at IS NULL")
+    conn.execute("UPDATE quota_snapshots SET quality=CASE "
+                 "WHEN subscribe_status='无数据' THEN 'no_data' "
+                 "WHEN subscribe_status='未知' OR (subscribe_status='限大额' AND daily_limit_yuan IS NULL) "
+                 "THEN 'partial' ELSE 'confirmed' END")
+
+    # 为旧库建立当前状态；只补不存在的键，避免覆盖新系统的最新观测时间。
+    conn.execute(
+        "INSERT OR IGNORE INTO quota_current "
+        "(fund_code,source,channel,investor_type,operation,subscribe_status,"
+        " daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly) "
+        "SELECT q.fund_code,q.source,COALESCE(q.channel,CASE WHEN q.source='eastmoney' "
+        "THEN 'distributor' ELSE 'direct_online' END),'individual','subscription',"
+        "q.subscribe_status,q.daily_limit_yuan,q.daily_limit_raw,q.raw_text,"
+        "COALESCE(q.observed_at,q.collected_at),q.run_id,COALESCE(q.quality,'confirmed'),q.is_anomaly "
+        "FROM quota_snapshots q WHERE q.id=(SELECT q2.id FROM quota_snapshots q2 "
+        "WHERE q2.fund_code=q.fund_code AND q2.source=q.source "
+        "ORDER BY q2.collected_at DESC,q2.id DESC LIMIT 1) "
+        "AND q.subscribe_status NOT IN ('无数据','未知') "
+        "AND NOT (q.subscribe_status='限大额' AND q.daily_limit_yuan IS NULL)"
+    )
 
 
 def init_db():
@@ -63,6 +181,8 @@ def init_db():
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=30000")
         conn.executescript(SCHEMA)
         _migrate(conn)
 
@@ -73,12 +193,14 @@ _initialized = False
 @contextmanager
 def get_conn():
     global _initialized
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     # WAL: 读不阻塞写、写不阻塞读(仅写-写互斥), 改善 web 读 + scheduler 写 并发。
     # synchronous=NORMAL: WAL 下足够安全且更快(默认 FULL 每次写 fsync)。
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=30000")
     if not _initialized:
         conn.executescript(SCHEMA)
         _migrate(conn)
@@ -89,6 +211,21 @@ def get_conn():
         conn.commit()
     finally:
         conn.close()
+
+
+def prune_history(history_days=HISTORY_RETENTION_DAYS,
+                  log_days=COLLECT_LOG_RETENTION_DAYS):
+    """清理过期变化历史和运行日志，返回删除数量。"""
+    history_cutoff = (datetime.now() - timedelta(days=history_days)).isoformat(timespec="seconds")
+    log_cutoff = (datetime.now() - timedelta(days=log_days)).isoformat(timespec="seconds")
+    with get_conn() as conn:
+        snapshots = conn.execute(
+            "DELETE FROM quota_snapshots WHERE observed_at < ?", (history_cutoff,)
+        ).rowcount
+        logs = conn.execute(
+            "DELETE FROM collect_log WHERE started_at < ?", (log_cutoff,)
+        ).rowcount
+    return snapshots, logs
 
 
 if __name__ == "__main__":

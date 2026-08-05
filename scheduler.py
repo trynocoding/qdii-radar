@@ -13,8 +13,13 @@ from collectors.quota import collect_quota  # noqa: E402
 from collectors.guangfa import collect_gf, get_gf_codes  # noqa: E402
 from collectors.bosera import collect_bosera, get_bosera_codes  # noqa: E402
 from collectors.efunds import collect_efunds, get_efunds_codes  # noqa: E402
-from db import get_conn  # noqa: E402
-from config import TRADE_HOURS  # noqa: E402
+from collectors.announcements import collect_announcements  # noqa: E402
+from db import prune_history  # noqa: E402
+from config import (  # noqa: E402
+    SOURCE_BOSERA, SOURCE_CSRC_EID, SOURCE_EASTMONEY, SOURCE_EFUNDS,
+    SOURCE_GUANGFA, TRADE_HOURS,
+)
+from quota_store import finish_run, start_run  # noqa: E402
 
 log = logging.getLogger(__name__)
 BJT = timezone(timedelta(hours=8))  # 北京时间
@@ -24,43 +29,29 @@ def is_trade_time():
     return datetime.now(BJT).hour in TRADE_HOURS
 
 
-def _log_collect(task, status, total, success, fail, started, finished, message=""):
-    """统一写采集运行记录。
-
-    所有采集入口(scheduler job 与 run_once CLI)均走此函数,避免 collect_log
-    仅由 job 写入、手工 run_once 不留记录的盲区。
-    """
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO collect_log(task,status,total,success,fail,started_at,finished_at,message) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            (task, status, total, success, fail, started, finished, message))
-
-
-def _run_task(task, total, collect_fn, label):
+def _run_task(task, source, total, collect_fn, label):
     """执行一次限额采集并写 collect_log。
 
-    collect_fn: 无参可调用,返回 (success, fail)。total 仅用于记录(部分采集器
-    内部自取 codes,此处 total 取自候选数)。返回 (success, fail)。
+    collect_fn 接收 run_id，返回 (success, no_data, fail)。total 取候选数。
     """
-    started = datetime.now(BJT).isoformat(timespec="seconds")
+    run_id, _ = start_run(task, source, total)
     log.info("开始%s, 共 %d 只", label, total)
-    status, s, f, msg = "ok", 0, 0, ""
+    status, s, n, f, msg = "ok", 0, 0, 0, ""
     try:
-        s, f = collect_fn()
-        status = "ok" if f == 0 else "partial"
+        s, n, f = collect_fn(run_id)
+        status = "ok" if f == 0 and n == 0 else "partial"
     except Exception as e:  # noqa: BLE001
         log.exception("%s失败", label)
         status, msg = "fail", str(e)
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
-    _log_collect(task, status, total, s, f, started, finished, msg)
-    log.info("%s完成: 成功%d 失败%d", label, s, f)
-    return s, f
+        f = max(f, total - s - n)
+    finish_run(run_id, status, s, n, f, msg)
+    log.info("%s完成: 成功%d 无数据%d 失败%d", label, s, n, f)
+    return s, n, f
 
 
 def _run_fund_list():
     """执行基金清单更新并写 collect_log。返回 (total, qdii)。"""
-    started = datetime.now(BJT).isoformat(timespec="seconds")
+    run_id, _ = start_run("fund_list", SOURCE_EASTMONEY, 1)
     log.info("开始更新基金清单...")
     status, total, qdii, msg = "ok", 0, 0, ""
     try:
@@ -69,8 +60,7 @@ def _run_fund_list():
     except Exception as e:  # noqa: BLE001
         log.exception("基金清单更新失败")
         status, msg = "fail", str(e)
-    finished = datetime.now(BJT).isoformat(timespec="seconds")
-    _log_collect("fund_list", status, total, qdii, 0, started, finished, msg)
+    finish_run(run_id, status, qdii, 0, int(status == "fail"), msg, total=total)
     return total, qdii
 
 
@@ -83,52 +73,75 @@ def job_quota():
         log.info("非交易时段, 跳过限额采集")
         return
     codes = get_qdii_codes()
-    _run_task("quota", len(codes), lambda: collect_quota(codes), "限额采集")
+    _run_task("quota", SOURCE_EASTMONEY, len(codes),
+              lambda run_id: collect_quota(codes, run_id=run_id), "限额采集")
 
 
 def job_quota_gf():
-    """广发官网直销限额采集(独立校验源)"""
+    """广发官网个人直销限额采集。"""
     if not is_trade_time():
         log.info("非交易时段, 跳过广发限额采集")
         return
     codes = get_gf_codes()
-    _run_task("quota_gf", len(codes), lambda: collect_gf(codes), "广发限额采集")
+    _run_task("quota_gf", SOURCE_GUANGFA, len(codes),
+              lambda run_id: collect_gf(codes, run_id=run_id), "广发限额采集")
 
 
 def job_quota_bosera():
-    """博时官网直销限额采集(批量列表模式, 独立校验源)"""
+    """博时官网个人直销限额采集(批量列表模式)。"""
     if not is_trade_time():
         log.info("非交易时段, 跳过博时限额采集")
         return
     codes = get_bosera_codes()
-    _run_task("quota_bosera", len(codes), lambda: collect_bosera(), "博时限额采集")
+    _run_task("quota_bosera", SOURCE_BOSERA, len(codes),
+              lambda run_id: collect_bosera(run_id=run_id), "博时限额采集")
 
 
 def job_quota_efunds():
-    """易方达官网直销限额采集(两步式日期驱动, 独立校验源)"""
+    """易方达官网个人直销限额采集(两步式日期驱动)。"""
     if not is_trade_time():
         log.info("非交易时段, 跳过易方达限额采集")
         return
     codes = get_efunds_codes()
-    _run_task("quota_efunds", len(codes), lambda: collect_efunds(), "易方达限额采集")
+    _run_task("quota_efunds", SOURCE_EFUNDS, len(codes),
+              lambda run_id: collect_efunds(run_id=run_id), "易方达限额采集")
+
+
+def job_announcements():
+    codes = get_qdii_codes()
+    _run_task("announcements", SOURCE_CSRC_EID, len(codes),
+              lambda run_id: collect_announcements(codes, run_id=run_id),
+              "官方公告采集")
+
+
+def job_maintenance():
+    snapshots, logs = prune_history()
+    log.info("历史清理完成: 快照%d 运行日志%d", snapshots, logs)
 
 
 def start_scheduler():
     """启动定时调度(阻塞)"""
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    sched = BlockingScheduler(timezone="Asia/Shanghai")
+    sched = BlockingScheduler(
+        timezone="Asia/Shanghai",
+        job_defaults={"coalesce": True, "max_instances": 1,
+                      "misfire_grace_time": 1800},
+    )
     # 每个交易日 9:30 更新基金清单
     sched.add_job(job_fund_list, CronTrigger(day_of_week="mon-fri", hour=9, minute=30))
     # 交易时段 10:00-15:00 每小时第5分钟采集限额
     sched.add_job(job_quota, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=5))
-    # 广发官网直销限额(校验源): 交易时段每小时第35分钟, 与代销源错开
+    # 广发官网直销限额：交易时段每小时第35分钟，与代销源错开。
     sched.add_job(job_quota_gf, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=35))
-    # 博时官网直销限额(校验源, 批量): 交易时段每小时第40分钟
+    # 博时官网直销限额(批量)：交易时段每小时第40分钟。
     sched.add_job(job_quota_bosera, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=40))
-    # 易方达官网直销限额(校验源, 两步式): 交易时段每小时第45分钟
+    # 易方达官网直销限额(两步式)：交易时段每小时第45分钟。
     sched.add_job(job_quota_efunds, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=45))
-    log.info("调度器已启动: 清单每日9:30, 限额10:05, 广发10:35, 博时10:40, 易方达10:45")
+    # 官方公告元数据每日低频采集；周日清理过期历史。
+    sched.add_job(job_announcements, CronTrigger(day_of_week="mon-fri", hour=8, minute=35))
+    sched.add_job(job_maintenance, CronTrigger(day_of_week="sun", hour=3, minute=10))
+    log.info("调度器已启动: 公告8:35, 清单9:30, 限额10:05, 广发10:35, 博时10:40, 易方达10:45")
     try:
         sched.start()
     except (KeyboardInterrupt, SystemExit):
@@ -139,32 +152,45 @@ def run_once_quota(limit=None):
     codes = get_qdii_codes()
     if limit is not None:
         codes = codes[:limit]
-    s, f = _run_task("quota", len(codes), lambda: collect_quota(codes), "限额采集")
-    print(f"限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
-    return s, f
+    s, n, f = _run_task("quota", SOURCE_EASTMONEY, len(codes),
+                        lambda run_id: collect_quota(codes, run_id=run_id), "限额采集")
+    print(f"限额采集完成: 成功{s} 无数据{n} 失败{f} 共{len(codes)}")
+    return s, n, f
 
 
 def run_once_quota_gf(limit=None):
     codes = get_gf_codes()
     if limit is not None:
         codes = codes[:limit]
-    s, f = _run_task("quota_gf", len(codes), lambda: collect_gf(codes), "广发限额采集")
-    print(f"广发限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
-    return s, f
+    s, n, f = _run_task("quota_gf", SOURCE_GUANGFA, len(codes),
+                        lambda run_id: collect_gf(codes, run_id=run_id), "广发限额采集")
+    print(f"广发限额采集完成: 成功{s} 无数据{n} 失败{f} 共{len(codes)}")
+    return s, n, f
 
 
 def run_once_quota_bosera():
     codes = get_bosera_codes()
-    s, f = _run_task("quota_bosera", len(codes), lambda: collect_bosera(), "博时限额采集")
-    print(f"博时限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
-    return s, f
+    s, n, f = _run_task("quota_bosera", SOURCE_BOSERA, len(codes),
+                        lambda run_id: collect_bosera(run_id=run_id), "博时限额采集")
+    print(f"博时限额采集完成: 成功{s} 无数据{n} 失败{f} 共{len(codes)}")
+    return s, n, f
 
 
 def run_once_quota_efunds():
     codes = get_efunds_codes()
-    s, f = _run_task("quota_efunds", len(codes), lambda: collect_efunds(), "易方达限额采集")
-    print(f"易方达限额采集完成: 成功{s} 失败{f} 共{len(codes)}")
-    return s, f
+    s, n, f = _run_task("quota_efunds", SOURCE_EFUNDS, len(codes),
+                        lambda run_id: collect_efunds(run_id=run_id), "易方达限额采集")
+    print(f"易方达限额采集完成: 成功{s} 无数据{n} 失败{f} 共{len(codes)}")
+    return s, n, f
+
+
+def run_once_announcements(limit=None):
+    codes = get_qdii_codes()
+    if limit is not None:
+        codes = codes[:limit]
+    return _run_task(
+        "announcements", SOURCE_CSRC_EID, len(codes),
+        lambda run_id: collect_announcements(codes, run_id=run_id), "官方公告采集")
 
 
 def run_once_fund_list():
@@ -175,10 +201,11 @@ def run_once_fund_list():
 if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser(description="QDII额度调度器")
-    p.add_argument("cmd", choices=["serve", "quota", "gfquota", "boseraquota", "efundsquota", "fundlist"],
+    p.add_argument("cmd", choices=["serve", "quota", "gfquota", "boseraquota", "efundsquota",
+                                   "fundlist", "announcements", "maintenance"],
                    nargs="?", default="serve",
-                   help="serve=启动定时; quota=代销; gfquota=广发; boseraquota=博时; efundsquota=易方达; fundlist=更新清单")
-    p.add_argument("--limit", type=int, help="quota/gfquota时仅采集前N只(测试用)")
+                   help="serve=启动定时; quota=代销; gfquota/boseraquota/efundsquota=官网直销; fundlist=更新清单; announcements=官方公告; maintenance=历史清理")
+    p.add_argument("--limit", type=int, help="quota/gfquota/announcements 时仅处理前 N 只")
     args = p.parse_args()
 
     if args.cmd == "serve":
@@ -196,3 +223,7 @@ if __name__ == "__main__":
             run_once_quota_efunds()
         elif args.cmd == "fundlist":
             run_once_fund_list()
+        elif args.cmd == "announcements":
+            run_once_announcements(args.limit)
+        elif args.cmd == "maintenance":
+            job_maintenance()

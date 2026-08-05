@@ -1,6 +1,6 @@
 # QDII 额度雷达 - 运行镜像
 # Web 服务与定时调度器共用此镜像，由 docker-compose 分别启动
-FROM python:3.10-slim
+FROM python:3.12-slim
 
 # 时区与运行环境
 ENV TZ=Asia/Shanghai \
@@ -22,9 +22,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 复制应用代码
-COPY app.py config.py db.py scheduler.py ./
+COPY app.py config.py db.py quota_store.py scheduler.py ./
 COPY collectors/ ./collectors/
 COPY templates/ ./templates/
+COPY scripts/ ./scripts/
 
 # data 目录由 compose 挂载卷持久化，此处仅占位
 RUN mkdir -p data \

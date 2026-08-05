@@ -221,6 +221,7 @@
 <header class="topbar">
   <div class="brand">
     <h1>QDII 额度雷达</h1>
+    <span class="brand-sub">场外个人申购额度</span>
   </div>
   <div class="topbar-actions">
     <span class="last-update" id="last-update">加载中…</span>
@@ -303,7 +304,7 @@
         crossorigin="anonymous"></script>
 <script>
 const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','无数据':'tag-nodata'};
-function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${s||'-'}</span>`; }
+function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${esc(s||'-')}</span>`; }
 function clsTag(c){
   if(c==='A'||c==='C') return `<span class="cls cls-${c}">${c}</span>`;
   if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
@@ -317,7 +318,10 @@ function fmtYuan(v){
 function fmtLimit(i){
   if(!i) return '-';
   const s = i.subscribe_status;
-  if(s==='限大额') return i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '限大额');
+  if(s==='限大额'){
+    const value = i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '限大额');
+    return value + (i.quality==='partial'?' <span class="muted" title="来源未提供可确认的个人金额">待确认</span>':'');
+  }
   if(s==='开放申购') return '<span class="muted">不限</span>';
   return '<span class="muted">-</span>';
 }
@@ -335,16 +339,17 @@ function fmtGf(i){
   const title = src ? src + '官网直销' : '官网直销';
   if(s==='无数据') return `<span class="muted" title="${title} · 未覆盖">-</span>`;
   let txt;
-  if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (i.gf_limit_raw || '限大额');
+  if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (esc(i.gf_limit_raw) || '限大额');
   else if(s==='开放申购') txt = '不限';
   else txt = '-';
   const emS = i.subscribe_status, emV = i.daily_limit_yuan;
   let cls = '', desc = '';
-  if(s==='限大额' && emS==='限大额' && emV==null && i.gf_limit!=null){ cls='gf-fill'; desc='官网补全(代销解析失败)'; }
+  if(s==='限大额' && emS==='限大额' && emV==null && i.gf_limit!=null){ cls='gf-diff'; desc='代销金额缺失'; }
   else if(s==='限大额' && emS==='限大额' && emV!=null && i.gf_limit!=null && i.gf_limit>emV){ cls='gf-fill'; desc='官网额度更高'; }
   else if(emS && (emS!==s || (emV!=null && i.gf_limit!=null && emV!==i.gf_limit))){ cls='gf-diff'; desc='与代销不一致'; }
-  if(cls) return `<span class="${cls}" title="${title} · ${desc}">${txt}</span>`;
-  if(s==='限大额') return `<span title="${title}">${txt}</span>`;
+  const quality = i.gf_quality==='partial'?' · 金额待确认':'';
+  if(cls) return `<span class="${cls}" title="${title} · ${desc}${quality}">${txt}${quality?' *':''}</span>`;
+  if(s==='限大额') return `<span title="${title}${quality}">${txt}${quality?' *':''}</span>`;
   return `<span class="muted" title="${title}">${txt}</span>`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
@@ -406,7 +411,7 @@ async function showDetail(code, tr){
   const gfLabel = (SOURCE_NAME[gfKey]||gfKey||'') + '（直销）';
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
-     <td class="limit-val">${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? fmtYuan(x.daily_limit_yuan):'-'))}</td>
+     <td class="limit-val">${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? fmtYuan(x.daily_limit_yuan):'-'))}${x.quality==='partial'?' <span class="muted">待确认</span>':''}</td>
      <td class="muted">${fmtTime(x.collected_at)}</td></tr>`
      : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">暂无数据</td></tr>`;
   const srcName = (s)=> SOURCE_NAME[s] || s || '';
@@ -416,14 +421,17 @@ async function showDetail(code, tr){
      <td class="limit-val">${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? fmtYuan(h.daily_limit_yuan):'-'))}</td>
      <td class="muted">${fmtTime(h.collected_at)}</td>
      <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
-  const vCls = r.verdict==='一致'?'tag-open':(r.verdict.includes('补全')?'tag-limit':(r.verdict==='无数据'||r.verdict==='仅单源'?'tag-nodata':'tag-pause'));
+  const vCls = r.verdict==='一致'?'tag-open':(r.verdict.includes('缺失')?'tag-limit':(r.verdict==='无数据'||r.verdict==='仅单源'?'tag-nodata':'tag-pause'));
+  const ann = r.announcement;
+  const annOk = ann && /^http:\/\/eid\.csrc\.gov\.cn\/fund\//.test(ann.url||'');
+  const annHtml = annOk ? `<div class="muted" style="margin-top:6px">官方公告 · ${esc(ann.announcement_date||'')} · <a href="${esc(ann.url)}" target="_blank" rel="noopener noreferrer">${esc(ann.title)}</a></div>` : '';
   const row = document.createElement('tr');
   row.className = 'history-row';
   const cols = tr.children.length;
   row.innerHTML = `<td colspan="${cols}"><div class="history">
     <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
-    <span class="tag ${vCls}" style="margin-left:8px">多源校验 · ${r.verdict}</span>
+    <span class="tag ${vCls}" style="margin-left:8px">渠道对比 · ${esc(r.verdict)}</span>${annHtml}
     <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas></div>
     <table style="margin-top:8px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
     <tbody>${srcRow('天天基金（代销）','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
@@ -549,13 +557,13 @@ async function loadTrends(){
 async function loadStats(){
   try{
     const r = await (await fetch('/api/stats')).json();
-    const dist = (r.status_dist||[]).map(d => `<b>${d.subscribe_status}</b> ${d.c}`).join(' · ');
+    const dist = (r.status_dist||[]).map(d => `<b>${esc(d.subscribe_status)}</b> ${d.c}`).join(' · ');
     const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
     const baseMs = r.latest_collect? new Date(r.latest_collect).getTime() : null;
     // 各源时效: 展示名 + 覆盖数 + 最近成功时间 + 与主源时间差 + 成功/失败数
     const srcList = (r.sources||[]).map(s => {
       const run = s.last_run;
-      const runTxt = run ? (run.fail > 0 ? ` · <span style="color:var(--red);font-weight:600">失败${run.fail}</span>` : ` · <span style="color:var(--green)">成功${run.success}</span>`) : '';
+      const runTxt = run ? (run.fail > 0 ? ` · <span style="color:var(--red);font-weight:600">失败${run.fail}</span>` : ` · <span style="color:var(--green)">成功${run.success}</span>${run.no_data?` · <span class="muted">无数据${run.no_data}</span>`:''}`) : '';
       let diffTxt = '';
       if(baseMs!=null && s.latest){
         const dm = Math.round((new Date(s.latest).getTime() - baseMs)/60000);
@@ -569,10 +577,10 @@ async function loadStats(){
     const lag = srcLatest && r.latest_collect && srcLatest > r.latest_collect;
     const lagNote = lag ? `<div style="margin-bottom:4px;color:var(--amber)">主源(代销)较最新源滞后</div>` : '';
     document.getElementById('stats').innerHTML = `
-      <div class="stat"><div class="label">QDII 基金数</div><div class="value">${r.total_qdii}</div></div>
+      <div class="stat"><div class="label">场外人民币 QDII</div><div class="value">${r.total_qdii}</div><div class="sub">已排除场内 ETF</div></div>
       <div class="stat"><div class="label">数据时效 <span class="muted" style="font-weight:400;font-size:11px">主源·代销</span></div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="sub">${lagNote}${srcList||'-'}</div></div>
       <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
-      <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div></div>`;
+      <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div><div class="sub">官方公告 ${r.official_announcements||0} 条</div></div>`;
     const lu = document.getElementById('last-update');
     if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
   }catch(e){

@@ -6,12 +6,11 @@ import json
 import logging
 from datetime import datetime
 
-import requests
-
 # 允许直接 `python3 collectors/fund_list.py` 运行
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from config import FUNDCODE_URL, UA, REQUEST_TIMEOUT  # noqa: E402
+from config import FUNDCODE_URL  # noqa: E402
 from db import get_conn  # noqa: E402
+from collectors.http_utils import http_get  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -41,10 +40,17 @@ def parse_share_class(name):
     return m.group(1) if m else "-"
 
 
+def parse_trade_mode(name):
+    """区分场外份额与场内 ETF；ETF 联接基金仍属于场外申购。"""
+    upper = (name or "").upper()
+    return "exchange" if "ETF" in upper and "联接" not in (name or "") else "otc"
+
+
 def fetch_fund_list():
     """抓取全量基金清单，返回 list[[code, pinyin, name, type, pinyin_full]]"""
-    r = requests.get(FUNDCODE_URL, headers={"User-Agent": UA}, timeout=REQUEST_TIMEOUT)
-    r.raise_for_status()
+    r = http_get(FUNDCODE_URL)
+    if r is None:
+        raise RuntimeError("基金清单抓取失败")
     r.encoding = "utf-8"
     m = _ARRAY_RE.search(r.text)
     if not m:
@@ -70,20 +76,27 @@ def upsert_funds(arr):
         ) else 0
         currency = parse_currency(name)
         share_class = parse_share_class(name) if is_qdii else "-"
+        trade_mode = parse_trade_mode(name)
         rows.append((code, name, ftype, pinyin, pinyin_full,
-                     is_qdii, currency, share_class, now))
+                     is_qdii, currency, share_class, trade_mode, now, now))
+    # 防止源站返回截断数据时把绝大多数基金误标为下架。
+    if len(rows) < 10_000:
+        raise RuntimeError(f"基金清单数量异常: 仅 {len(rows)} 条")
     with get_conn() as conn:
+        conn.execute("UPDATE funds SET active=0")
         conn.executemany(
-            "INSERT INTO funds(code,name,type,pinyin,pinyin_full,is_qdii,currency,share_class,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?) "
+            "INSERT INTO funds(code,name,type,pinyin,pinyin_full,is_qdii,currency,share_class,"
+            "trade_mode,active,last_seen_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,1,?,?) "
             "ON CONFLICT(code) DO UPDATE SET "
             "name=excluded.name, type=excluded.type, pinyin=excluded.pinyin, "
             "pinyin_full=excluded.pinyin_full, is_qdii=excluded.is_qdii, "
             "currency=excluded.currency, share_class=excluded.share_class, "
+            "trade_mode=excluded.trade_mode, active=1, last_seen_at=excluded.last_seen_at, "
             "updated_at=excluded.updated_at",
             rows,
         )
-    return len(rows), sum(1 for r in rows if r[5])
+    return len(rows), sum(1 for r in rows if r[5] and r[8] == "otc")
 
 
 def collect_fund_list():
@@ -97,7 +110,7 @@ def collect_fund_list():
 def get_qdii_codes(rmb_only=True, exclude_backend=True):
     """取 QDII 基金代码。
     rmb_only: 仅人民币份额; exclude_backend: 排除后端份额(天天基金无独立额度数据)"""
-    sql = "SELECT code FROM funds WHERE is_qdii=1"
+    sql = "SELECT code FROM funds WHERE is_qdii=1 AND active=1 AND trade_mode='otc'"
     if rmb_only:
         sql += " AND currency='人民币'"
     if exclude_backend:

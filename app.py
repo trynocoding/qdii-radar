@@ -63,12 +63,23 @@ async def rate_limit(request, call_next):
         w = _hits[ip]
         w[:] = [t for t in w if now - t < RATE_WINDOW]
         if len(w) >= RATE_LIMIT:
-            return JSONResponse(
+            response = JSONResponse(
                 {"error": "请求过于频繁, 请稍后再试"},
                 status_code=429,
                 headers={"Retry-After": str(RATE_WINDOW)})
+            _add_security_headers(response)
+            return response
         w.append(now)
-    return await call_next(request)
+    response = await call_next(request)
+    _add_security_headers(response)
+    return response
+
+
+def _add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("X-Frame-Options", "DENY")
 
 
 @app.exception_handler(Exception)
@@ -78,10 +89,13 @@ async def _unhandled_exception(request, exc):
     return JSONResponse({"error": "服务器内部错误"}, status_code=500)
 
 
-# 仅查询人民币、非后端份额(用户只要人民币能直接购买的)
-_RMB_FILTER = "f.currency='人民币' AND f.name NOT LIKE '%后端%'"
+# 产品范围：个人投资者可场外申购的人民币 QDII 份额。
+_RMB_FILTER = (
+    "f.currency='人民币' AND f.name NOT LIKE '%后端%' "
+    "AND f.active=1 AND f.trade_mode='otc'"
+)
 
-# collect_log.task -> quota_snapshots.source 映射(采集任务名 -> 数据源标识)
+# collect_log.task -> quota_current.source 映射(采集任务名 -> 数据源标识)
 _TASK_TO_SOURCE = {
     "quota": SOURCE_EASTMONEY,
     "quota_gf": SOURCE_GUANGFA,
@@ -144,24 +158,31 @@ def index():
 
 
 def _latest_join(source, alias="q"):
-    """JOIN 最新额度快照的 SQL 片段(相关子查询取最新一条)。
-    alias 指定 JOIN 表别名，便于同一查询 JOIN 多个源(代销+官网)。"""
+    """JOIN 当前可信额度；source 参数保留调用语义，值通过占位符传入。"""
+    del source
     return (
-        f"LEFT JOIN quota_snapshots {alias} "
+        f"LEFT JOIN quota_current {alias} "
         f"ON {alias}.fund_code=f.code AND {alias}.source=? "
-        f"AND {alias}.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
-        f"WHERE fund_code=f.code AND source=?)"
+        f"AND {alias}.investor_type='individual' AND {alias}.operation='subscription'"
     )
 
 
 def _direct_join(alias="gf"):
-    """JOIN 最新官网直销源快照(非代销源, 取最新一条)。
+    """JOIN 当前官网直销渠道观测。
     一只基金只属一家公司, 故仅一个官网源; 自动覆盖所有已接入官网源(广发/博时/...)。"""
     return (
-        f"LEFT JOIN quota_snapshots {alias} "
+        f"LEFT JOIN quota_current {alias} "
         f"ON {alias}.fund_code=f.code AND {alias}.source!='eastmoney' "
-        f"AND {alias}.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
-        f"WHERE fund_code=f.code AND source!='eastmoney')"
+        f"AND {alias}.channel='direct_online' AND {alias}.investor_type='individual' "
+        f"AND {alias}.operation='subscription'"
+    )
+
+
+def _announcement_join(alias="oa"):
+    return (
+        f"LEFT JOIN official_announcements {alias} ON {alias}.fund_code=f.code "
+        f"AND {alias}.relevant=1 AND {alias}.id=(SELECT id FROM official_announcements "
+        f"WHERE fund_code=f.code AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1)"
     )
 
 
@@ -186,14 +207,15 @@ def _change_type(cur_status, prev_status, is_anomaly=0):
 
 
 def _stale_cutoff(conn):
-    """主源本轮基准时间 − 过期阈值。早于此时间的快照视为本轮未成功采集(已过期)。
+    """主源本轮基准时间 − 过期阈值。早于此时间的观测视为本轮未成功采集。
 
     以主源 MAX(collected_at) 为基准而非当前时间:scheduler 仅交易时段每小时采一轮,
-    用当前时间会在收盘/夜间把全库误判为过期。返回 ISO 字符串(可直接与 collected_at 字典序比较);
+    用当前时间会在收盘/夜间把全库误判为过期。返回 ISO 字符串(可与 observed_at 字典序比较);
     主源无数据时返回 None(此时 CASE 中 < NULL 为假,is_stale 恒为 0)。
     """
     row = conn.execute(
-        "SELECT MAX(collected_at) FROM quota_snapshots WHERE source=?",
+        f"SELECT MAX(q.observed_at) FROM quota_current q JOIN funds f ON f.code=q.fund_code "
+        f"WHERE q.source=? AND f.is_qdii=1 AND {_RMB_FILTER}",
         (SOURCE_EASTMONEY,)).fetchone()
     if not row or not row[0]:
         return None
@@ -206,28 +228,33 @@ def list_qdii(q: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
               limit: int = Query(default=1000, ge=1, le=1000)):
-    """QDII 基金列表(仅人民币非后端份额) + 最新额度(代销 + 官网直销校验源)。
+    """个人场外人民币 QDII 列表及代销/官网直销当前额度。
 
     返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
     """
     select_cols = (
         "f.code, f.name, f.type, f.currency, f.share_class, "
         "q.subscribe_status, q.daily_limit_yuan, q.daily_limit_raw, "
-        "q.collected_at, q.is_anomaly, "
+        "q.observed_at AS collected_at, q.is_anomaly, q.quality, "
         "gf.source AS gf_source, gf.subscribe_status AS gf_status, "
         "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw, "
-        "CASE WHEN q.collected_at IS NULL THEN 0 WHEN q.collected_at < ? THEN 1 ELSE 0 END AS is_stale"
+        "gf.observed_at AS gf_observed_at, gf.quality AS gf_quality, "
+        "oa.title AS announcement_title, oa.announcement_date, oa.url AS announcement_url, "
+        "CASE WHEN q.observed_at IS NULL THEN 0 WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale"
     )
     # FROM + WHERE 主体,COUNT 与 SELECT 共用
     base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"{_direct_join('gf')} "
+            f"{_announcement_join('oa')} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER}")
-    params = [SOURCE_EASTMONEY, SOURCE_EASTMONEY]
+    params = [SOURCE_EASTMONEY]
     if q:
         base += " AND (f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
         kw = f"%{q}%"
         params += [kw, kw, kw.upper(), kw.upper()]
-    if status:
+    if status == "无数据":
+        base += " AND q.subscribe_status IS NULL"
+    elif status:
         base += " AND q.subscribe_status=?"
         params.append(status)
     if share_class:
@@ -241,7 +268,7 @@ def list_qdii(q: str = Query(default=""),
         "limit_asc": _LIMIT_ASC_KEY,
         "code_asc": "f.code ASC",
         "name_asc": "f.name ASC",
-        "recent": "q.collected_at DESC",
+        "recent": "q.observed_at DESC",
     }.get(sort, f"{_STATUS_ORDER}, q.daily_limit_yuan DESC")
 
     with get_conn() as conn:
@@ -257,7 +284,10 @@ def list_qdii(q: str = Query(default=""),
 def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金最新额度 + 历史变化(最近50条)"""
     with get_conn() as conn:
-        fund = conn.execute("SELECT * FROM funds WHERE code=?", (code,)).fetchone()
+        fund = conn.execute(
+            f"SELECT * FROM funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
+            (code,),
+        ).fetchone()
         if not fund:
             return JSONResponse({"error": "基金不存在"}, status_code=404)
         history = conn.execute(
@@ -266,32 +296,45 @@ def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
             "WHERE fund_code=? AND source=? ORDER BY collected_at DESC LIMIT 50",
             (code, SOURCE_EASTMONEY),
         ).fetchall()
-    return {"fund": dict(fund), "history": [dict(r) for r in history]}
+        announcement = conn.execute(
+            "SELECT title,announcement_date,url FROM official_announcements "
+            "WHERE fund_code=? AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1",
+            (code,),
+        ).fetchone()
+    return {"fund": dict(fund), "history": [dict(r) for r in history],
+            "announcement": dict(announcement) if announcement else None}
 
 
 @app.get("/api/compare/{code}")
 def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
-    """单基金 官网直销 vs 代销 限额对比 + 各源历史。
-
-    用于多源校验：官网与代销执行同一限购公告，数值通常一致；
-    不一致处提示采集异常或某源解析失败，并标注官网补全的数值。
-    """
+    """单基金个人场外渠道额度对比、变化历史和官方公告证据。"""
     with get_conn() as conn:
-        fund = conn.execute("SELECT * FROM funds WHERE code=?", (code,)).fetchone()
+        fund = conn.execute(
+            f"SELECT * FROM funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
+            (code,),
+        ).fetchone()
         if not fund:
             return JSONResponse({"error": "基金不存在"}, status_code=404)
+        current = conn.execute(
+            "SELECT source,subscribe_status,daily_limit_yuan,daily_limit_raw,"
+            "observed_at AS collected_at,is_anomaly,quality FROM quota_current "
+            "WHERE fund_code=? AND investor_type='individual' AND operation='subscription' "
+            "ORDER BY observed_at DESC",
+            (code,),
+        ).fetchall()
         rows = conn.execute(
             "SELECT source, subscribe_status, daily_limit_yuan, daily_limit_raw, "
             "collected_at, is_anomaly FROM quota_snapshots "
             "WHERE fund_code=? ORDER BY collected_at DESC LIMIT 100",
             (code,),
         ).fetchall()
-    # 按源分组，取每源最新一条做对比
-    by_source = {}
-    for r in rows:
-        by_source.setdefault(r["source"], []).append(dict(r))
-    latest = {src: hist[0] for src, hist in by_source.items() if hist}
-    # 校验结论: 一致 / 官网补全 / 官网额度更高 / 代销额度更高 / 状态差异 / 仅单源
+        announcement = conn.execute(
+            "SELECT title,announcement_date,url FROM official_announcements "
+            "WHERE fund_code=? AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1",
+            (code,),
+        ).fetchone()
+    latest = {r["source"]: dict(r) for r in current}
+    # 渠道差异提示，不把直销和代销误称为相互校验。
     em = latest.get(SOURCE_EASTMONEY)
     gf, gf_src = None, None
     for src, snap in latest.items():
@@ -303,7 +346,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         if em["subscribe_status"] == gf["subscribe_status"] and em_v == gf_v:
             verdict = "一致"
         elif em["subscribe_status"] == gf["subscribe_status"] == "限大额" and em_v is None and gf_v is not None:
-            verdict = "官网补全(代销解析失败)"
+            verdict = "代销金额缺失"
         elif em["subscribe_status"] == gf["subscribe_status"] == "限大额" and em_v is not None and gf_v is not None:
             verdict = f"官网额度更高({gf_src})" if gf_v > em_v else f"代销额度更高({gf_src})"
         else:
@@ -311,7 +354,8 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
     else:
         verdict = "仅单源" if (em or gf) else "无数据"
     return {"fund": dict(fund), "latest": latest, "verdict": verdict,
-            "history": [dict(r) for r in rows]}
+            "history": [dict(r) for r in rows],
+            "announcement": dict(announcement) if announcement else None}
 
 
 @app.get("/api/dashboard")
@@ -321,13 +365,14 @@ def dashboard():
         cutoff = _stale_cutoff(conn)
         top = conn.execute(
             f"SELECT f.code, f.name, f.share_class, q.subscribe_status, "
-            f"q.daily_limit_yuan, q.daily_limit_raw, q.collected_at, "
-            f"CASE WHEN q.collected_at IS NULL THEN 0 WHEN q.collected_at < ? THEN 1 ELSE 0 END AS is_stale "
+            f"q.daily_limit_yuan, q.daily_limit_raw, q.observed_at AS collected_at, "
+            f"q.quality, CASE WHEN q.observed_at IS NULL THEN 0 "
+            f"WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"AND q.subscribe_status IN ('开放申购','限大额') "
             f"ORDER BY {_STATUS_ORDER}, q.daily_limit_yuan DESC LIMIT 20",
-            (cutoff, SOURCE_EASTMONEY, SOURCE_EASTMONEY),
+            (cutoff, SOURCE_EASTMONEY),
         ).fetchall()
 
         changes = conn.execute(
@@ -358,12 +403,12 @@ def dashboard():
             "ORDER BY q.collected_at DESC LIMIT 30"
         ).fetchall()
 
-        # 多源校验差异: 官网直销 vs 代销 不一致(数值或状态), 仅官网有数据的
+        # 渠道差异：官网直销与天天基金代销的个人申购规则不同。
         cross = conn.execute(
             f"SELECT f.code, f.name, f.share_class, "
             f"q.subscribe_status AS em_status, q.daily_limit_yuan AS em_limit, "
             f"gf.source AS gf_source, gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
-            f"gf.daily_limit_raw AS gf_limit_raw, q.collected_at "
+            f"gf.daily_limit_raw AS gf_limit_raw, q.observed_at AS collected_at "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"{_direct_join('gf')} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
@@ -371,7 +416,7 @@ def dashboard():
             f"AND (q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
             f"     OR q.subscribe_status IS NOT gf.subscribe_status) "
             f"ORDER BY f.code LIMIT 50",
-            (SOURCE_EASTMONEY, SOURCE_EASTMONEY),
+            (SOURCE_EASTMONEY,),
         ).fetchall()
     recent_changes = []
     for r in changes:
@@ -391,7 +436,7 @@ def dashboard():
 def trends():
     """看板全局趋势：近 TREND_DAYS 天限额有变化的基金(Top TREND_TOP)的代销限额时间序列。
 
-    用于看板折线图：一眼看出近期哪些 QDII 限额在波动。仅取 eastmoney 源(全市场覆盖)。
+    用于看板折线图：一眼看出近期哪些场外 QDII 限额在波动。仅取 eastmoney 代销源。
     "有变化" = 同基金相邻快照的 subscribe_status 或 daily_limit_yuan 不同(NULL-safe)。
     """
     cutoff = (datetime.now() - timedelta(days=TREND_DAYS)).isoformat(timespec="seconds")
@@ -399,11 +444,11 @@ def trends():
         # 1) 近 TREND_DAYS 天有变化的基金 + 变化次数
         changed = conn.execute(
             "SELECT cur.fund_code AS code, COUNT(*) AS change_count "
-            "FROM quota_snapshots cur "
+            "FROM quota_snapshots cur JOIN funds f ON f.code=cur.fund_code "
             "JOIN quota_snapshots prev ON prev.fund_code=cur.fund_code AND prev.source=cur.source "
             "  AND prev.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
             "  WHERE fund_code=cur.fund_code AND source=cur.source AND collected_at<cur.collected_at) "
-            "WHERE cur.source=? AND cur.collected_at>=? "
+            f"WHERE cur.source=? AND cur.collected_at>=? AND f.is_qdii=1 AND {_RMB_FILTER} "
             "  AND (cur.subscribe_status IS NOT prev.subscribe_status "
             "       OR cur.daily_limit_yuan IS NOT prev.daily_limit_yuan) "
             "GROUP BY cur.fund_code ORDER BY change_count DESC LIMIT ?",
@@ -418,7 +463,8 @@ def trends():
             f"SELECT s.fund_code AS code, f.name, f.share_class, "
             f"s.collected_at, s.daily_limit_yuan, s.subscribe_status, s.is_anomaly "
             f"FROM quota_snapshots s JOIN funds f ON f.code=s.fund_code "
-            f"WHERE s.source=? AND s.collected_at>=? AND s.fund_code IN ({placeholders}) "
+            f"WHERE s.source=? AND s.collected_at>=? AND f.is_qdii=1 AND {_RMB_FILTER} "
+            f"AND s.fund_code IN ({placeholders}) "
             f"ORDER BY s.fund_code, s.collected_at",
             [SOURCE_EASTMONEY, cutoff] + codes,
         ).fetchall()
@@ -447,27 +493,33 @@ def stats():
             f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}").fetchone()[0]
         # 主源(代销)最近成功时间:反映主列表数据真实新鲜度,不再取全库跨源 MAX
         latest = conn.execute(
-            "SELECT MAX(collected_at) FROM quota_snapshots WHERE source=?",
+            f"SELECT MAX(q.observed_at) FROM quota_current q JOIN funds f ON f.code=q.fund_code "
+            f"WHERE q.source=? AND f.is_qdii=1 AND {_RMB_FILTER}",
             (SOURCE_EASTMONEY,)).fetchone()[0]
         # 各源覆盖数与最近成功时间(按时间降序),用于展示采集健康度
         src_rows = conn.execute(
-            "SELECT source, COUNT(DISTINCT fund_code) AS count, MAX(collected_at) AS latest "
-            "FROM quota_snapshots GROUP BY source ORDER BY latest DESC").fetchall()
+            f"SELECT q.source, COUNT(DISTINCT q.fund_code) AS count, MAX(q.observed_at) AS latest "
+            f"FROM quota_current q JOIN funds f ON f.code=q.fund_code "
+            f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
+            f"GROUP BY q.source ORDER BY latest DESC").fetchall()
         # 各源最近一次采集运行记录(成功/失败数),取每个 task 的最新一条
         run_rows = conn.execute(
-            "SELECT task, status, success, fail, finished_at FROM collect_log cl "
+            "SELECT task, status, success, no_data, fail, finished_at FROM collect_log cl "
             "WHERE id = (SELECT MAX(id) FROM collect_log WHERE task = cl.task)").fetchall()
         dist = conn.execute(
-            f"SELECT q.subscribe_status, COUNT(*) AS c "
+            f"SELECT COALESCE(q.subscribe_status,'无数据') AS subscribe_status, COUNT(*) AS c "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-            f"WHERE f.is_qdii=1 AND {_RMB_FILTER} AND q.subscribe_status IS NOT NULL "
-            "GROUP BY q.subscribe_status ORDER BY c DESC",
-            (SOURCE_EASTMONEY, SOURCE_EASTMONEY),
+            f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
+            "GROUP BY COALESCE(q.subscribe_status,'无数据') ORDER BY c DESC",
+            (SOURCE_EASTMONEY,),
         ).fetchall()
         cls = conn.execute(
             f"SELECT f.share_class, COUNT(*) AS c FROM funds f "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY f.share_class ORDER BY c DESC"
         ).fetchall()
+        announcement_stats = conn.execute(
+            "SELECT COUNT(*),MAX(announcement_date) FROM official_announcements WHERE relevant=1"
+        ).fetchone()
     run_by_source = {_TASK_TO_SOURCE.get(r["task"]): r for r in run_rows}
     sources = []
     for r in src_rows:
@@ -478,7 +530,8 @@ def stats():
             "count": r["count"],
             "latest": r["latest"],
             "last_run": ({"status": run["status"], "success": run["success"],
-                          "fail": run["fail"], "finished_at": run["finished_at"]}
+                          "no_data": run["no_data"], "fail": run["fail"],
+                          "finished_at": run["finished_at"]}
                          if run else None),
         })
     return {
@@ -487,7 +540,28 @@ def stats():
         "sources": sources,
         "status_dist": [dict(r) for r in dist],
         "share_class_dist": [dict(r) for r in cls],
+        "official_announcements": announcement_stats[0],
+        "latest_announcement": announcement_stats[1],
     }
+
+
+@app.get("/health/live")
+def health_live():
+    return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def health_ready():
+    try:
+        with get_conn() as conn:
+            conn.execute("SELECT 1").fetchone()
+            funds = conn.execute(
+                f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}"
+            ).fetchone()[0]
+        return {"status": "ready", "otc_qdii_funds": funds}
+    except Exception:
+        log.exception("readiness 检查失败")
+        return JSONResponse({"status": "not_ready"}, status_code=503)
 
 
 if __name__ == "__main__":

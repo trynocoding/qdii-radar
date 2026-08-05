@@ -18,8 +18,8 @@ echo "==> 安装目录:   $INSTALL_DIR"
 
 # ---- 0. 依赖检查 ----
 command -v python3 >/dev/null 2>&1 || { echo "错误: 未找到 python3"; exit 1; }
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)' \
-  || { echo "错误: 需要 Python >= 3.10"; exit 1; }
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,12) else 1)' \
+  || { echo "错误: 需要 Python >= 3.12"; exit 1; }
 
 # ---- 1. 拷贝代码到安装目录（已在安装目录则跳过）----
 if [ "$PROJECT_ROOT" != "$INSTALL_DIR" ]; then
@@ -31,6 +31,7 @@ if [ "$PROJECT_ROOT" != "$INSTALL_DIR" ]; then
     --exclude='.git' --exclude='.idea' --exclude='.claude' \
     --exclude='.codegraph' --exclude='.worktrees' --exclude='tests' \
     --exclude='data/*.db' --exclude='data/*.db-journal' \
+    --exclude='data/*.db-wal' --exclude='data/*.db-shm' \
     "$PROJECT_ROOT/" "$INSTALL_DIR/"
 fi
 
@@ -52,39 +53,41 @@ fi
 echo "==> 初始化数据库"
 .venv/bin/python db.py
 
-# ---- 4. 创建低权限运行用户并接管安装目录 ----
-# 服务以 qdii 身份运行(见 *.service), 需拥有代码可读、data 可写权限。
+# ---- 4. 创建低权限运行用户；代码 root 只读，仅 data/备份目录可写 ----
 if ! id -u qdii >/dev/null 2>&1; then
   echo "==> 创建系统用户 qdii"
   useradd --system --no-create-home --shell /usr/sbin/nologin qdii
 fi
-chown -R qdii:qdii "$INSTALL_DIR"
+chown -R root:root "$INSTALL_DIR"
+install -d -o qdii -g qdii -m 0750 "$INSTALL_DIR/data" /var/backups/qdii-radar
+chown -R qdii:qdii "$INSTALL_DIR/data"
 
 # ---- 5. 安装 systemd 服务单元 ----
 echo "==> 注册 systemd 服务"
 cp "$SCRIPT_DIR/qdii-web.service" /etc/systemd/system/
 cp "$SCRIPT_DIR/qdii-scheduler.service" /etc/systemd/system/
+cp "$SCRIPT_DIR/qdii-backup.service" /etc/systemd/system/
+cp "$SCRIPT_DIR/qdii-backup.timer" /etc/systemd/system/
 
 # 若安装目录非默认值，替换 unit 文件中的路径
 if [ "$INSTALL_DIR" != "/opt/qdii-radar" ]; then
   sed -i "s|/opt/qdii-radar|$INSTALL_DIR|g" \
     /etc/systemd/system/qdii-web.service \
-    /etc/systemd/system/qdii-scheduler.service
+    /etc/systemd/system/qdii-scheduler.service \
+    /etc/systemd/system/qdii-backup.service
 fi
 
 systemctl daemon-reload
-systemctl enable --now qdii-web qdii-scheduler
+systemctl enable --now qdii-web qdii-scheduler qdii-backup.timer
 
 # ---- 6. 配置 Caddy 反向代理 (终止 TLS, 自动 Let's Encrypt) ----
 echo "==> 配置 Caddy 反向代理"
-CADDYFILE_DST="/etc/caddy/Caddyfile"
+CADDYFILE_DST="/etc/caddy/qdii-radar.Caddyfile.example"
 if command -v caddy >/dev/null 2>&1; then
   mkdir -p /etc/caddy
   cp "$SCRIPT_DIR/Caddyfile" "$CADDYFILE_DST"
-  systemctl enable caddy 2>/dev/null || true
-  systemctl restart caddy 2>/dev/null || true
-  echo "    Caddy 已安装, 配置写入 $CADDYFILE_DST"
-  echo "    请把其中 qdii.example.com 改为你的域名后: sudo systemctl reload caddy"
+  echo "    未覆盖现有 /etc/caddy/Caddyfile；安全模板写入 $CADDYFILE_DST"
+  echo "    设置 QDII_DOMAIN/QDII_PASSWORD_HASH 后导入模板并校验配置，再 reload Caddy"
 else
   # 未装 caddy: 复制配置到安装目录备查, 并按发行版打印安装指引
   cp "$SCRIPT_DIR/Caddyfile" "$INSTALL_DIR/Caddyfile"
@@ -100,7 +103,7 @@ else
   else
     echo "      参考: https://caddyserver.com/docs/install"
   fi
-  echo "    安装后: sudo cp $INSTALL_DIR/Caddyfile $CADDYFILE_DST (改域名) && sudo systemctl enable --now caddy"
+  echo "    安装后请按 deploy/README.md 配置域名、密码哈希并导入 Caddy 模板"
 fi
 
 echo ""
@@ -110,5 +113,5 @@ echo "    公网访问:        经 Caddy 反代 https://<你的域名>"
 echo "    查看日志:        journalctl -u qdii-web -f"
 echo "                     journalctl -u qdii-scheduler -f"
 echo "    查看状态:        systemctl status qdii-web qdii-scheduler"
-echo "    Caddy 配置:      $CADDYFILE_DST (设域名后 systemctl reload caddy)"
+echo "    Caddy 安全模板:  $CADDYFILE_DST (不会覆盖服务器现有站点配置)"
 echo "    防火墙:          放行 80/443, 无需放行 8000"

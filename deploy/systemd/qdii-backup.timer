@@ -1,0 +1,11 @@
+[Unit]
+Description=QDII Radar - 每日数据库备份
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=10m
+Unit=qdii-backup.service
+
+[Install]
+WantedBy=timers.target

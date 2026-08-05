@@ -14,6 +14,7 @@ services:
       - "443:443"  # HTTPS
     environment:
       - QDII_DOMAIN=${QDII_DOMAIN:-localhost}
+      - QDII_PASSWORD_HASH=${QDII_PASSWORD_HASH:?请先用 caddy hash-password 生成密码哈希}
       - TZ=Asia/Shanghai
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -52,7 +53,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/',timeout=5).status==200 else 1)"]
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=5).status==200 else 1)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -82,6 +83,12 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "scripts/scheduler_health.py"]
+      interval: 5m
+      timeout: 10s
+      retries: 2
+      start_period: 30s
     deploy:
       resources:
         limits:

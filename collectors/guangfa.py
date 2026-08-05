@@ -1,8 +1,7 @@
 """广发基金官网直销限额采集器。
 
-调用广发官网 fund-person-limit 接口获取单日申购上限，作为天天基金代销源
-(SOURCE_EASTMONEY) 的独立校验源。官网与代销执行同一限购公告，数值通常一致；
-本源的价值在于交叉校验 + 补全代销页解析失败的限额数值。
+调用广发官网 fund-person-limit 接口获取个人单日申购上限，记录网上直销渠道事实。
+它与天天基金代销渠道并列保存；出现差异时不互相覆盖。
 
 接口返回示例:
   限大额:     {"MAX_ALLOT_BALA":"5",...}          -> 5 元
@@ -17,7 +16,6 @@ import re
 import json
 import time
 import logging
-from datetime import datetime
 
 import requests
 
@@ -26,8 +24,8 @@ from config import (  # noqa: E402
     GF_LIMIT_URL, GF_FETCH_INTERVAL, UNIT_MULTIPLIER, SOURCE_GUANGFA,
 )
 from db import get_conn  # noqa: E402
-from collectors.quota import detect_anomaly  # noqa: E402
 from collectors.http_utils import http_get  # noqa: E402
+from quota_store import save_observation  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -111,20 +109,20 @@ def get_gf_codes():
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT code FROM funds "
-            "WHERE is_qdii=1 AND currency='人民币' AND name NOT LIKE '%后端%' "
+            "WHERE is_qdii=1 AND active=1 AND trade_mode='otc' "
+            "AND currency='人民币' AND name NOT LIKE '%后端%' "
             "AND (manager='广发基金' OR (manager IS NULL AND name LIKE '广发%')) "
             "ORDER BY code"
         ).fetchall()
     return [r[0] for r in rows]
 
 
-def collect_gf(codes=None, interval=GF_FETCH_INTERVAL):
-    """采集广发官网限额快照。返回 (success, fail)"""
+def collect_gf(codes=None, interval=GF_FETCH_INTERVAL, run_id=None):
+    """采集广发官网个人直销限额。返回 (success, no_data, fail)。"""
     codes = codes if codes is not None else get_gf_codes()
-    now = datetime.now().isoformat(timespec="seconds")
     session = requests.Session()
     total = len(codes)
-    success = fail = 0
+    success = no_data = fail = 0
     for i, code in enumerate(codes, 1):
         data = fetch_gf_limit(code, session)
         parsed = parse_gf_limit(data) if data is not None else None
@@ -132,25 +130,20 @@ def collect_gf(codes=None, interval=GF_FETCH_INTERVAL):
             fail += 1
             log.warning("广发限额解析失败 %s", code)
         else:
-            with get_conn() as conn:
-                cur = conn.cursor()
-                anomaly = detect_anomaly(cur, code, SOURCE_GUANGFA, parsed["daily_limit_yuan"])
-                cur.execute(
-                    "INSERT INTO quota_snapshots "
-                    "(fund_code, source, subscribe_status, daily_limit_yuan, "
-                    " daily_limit_raw, raw_text, collected_at, is_anomaly) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (code, SOURCE_GUANGFA, parsed["subscribe_status"],
-                     parsed["daily_limit_yuan"], parsed["daily_limit_raw"],
-                     parsed["raw_text"], now, anomaly),
-                )
-            success += 1
+            outcome = save_observation(code, SOURCE_GUANGFA, parsed, run_id=run_id)
+            if outcome == "no_data":
+                no_data += 1
+            else:
+                success += 1
         if i % 20 == 0:
-            log.info("广发限额采集进度 %d/%d (成功%d 失败%d)", i, total, success, fail)
+            log.info("广发限额采集进度 %d/%d (成功%d 无数据%d 失败%d)",
+                     i, total, success, no_data, fail)
         if i < total and interval:
             time.sleep(interval)
-    log.info("广发限额采集完成: 共 %d 只, 成功 %d, 失败 %d", total, success, fail)
-    return success, fail
+    session.close()
+    log.info("广发限额采集完成: 共 %d 只, 成功 %d, 无数据 %d, 失败 %d",
+             total, success, no_data, fail)
+    return success, no_data, fail
 
 
 if __name__ == "__main__":
@@ -163,3 +156,4 @@ if __name__ == "__main__":
         p = parse_gf_limit(fetch_gf_limit(c, session))
         print(f"  {c}  -> {p}")
         time.sleep(0.5)
+    session.close()

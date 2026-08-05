@@ -107,6 +107,10 @@ class TestParseBoseraDesc(unittest.TestCase):
         p = parse_bosera_desc("机构限额1,000,000.00元 个人限额500,000.00元")
         self.assertEqual(p["daily_limit_yuan"], 500000.0)
 
+    def test_limited_prefers_personal_rule(self):
+        p = parse_bosera_desc("机构限额1,000.00元 个人限额500,000.00元")
+        self.assertEqual(p["daily_limit_yuan"], 500000.0)
+
 
 class TestParseEfunds(unittest.TestCase):
     def _wrap(self, ch):
@@ -130,11 +134,12 @@ class TestParseEfunds(unittest.TestCase):
         self.assertEqual(p["subscribe_status"], "开放申购")
         self.assertIsNone(p["daily_limit_yuan"])
 
-    def test_fallback_first_channel(self):
-        # 无"网上直销"渠道时兜底取第一个
+    def test_missing_direct_channel_is_no_data(self):
+        # 不把非直销机构额度误标为官网个人直销额度
         d = self._wrap({"agencyName": "非直销机构", "subscription": True, "limit": "1万元"})
         p = parse_efunds(d)
-        self.assertEqual(p["daily_limit_yuan"], 10000.0)
+        self.assertEqual(p["subscribe_status"], "无数据")
+        self.assertIsNone(p["daily_limit_yuan"])
 
     def test_no_data(self):
         self.assertEqual(parse_efunds(None)["subscribe_status"], "无数据")
