@@ -27,14 +27,14 @@ class TestAppScope(TemporaryDatabaseCase):
     def test_list_only_contains_otc_rmb_funds(self):
         result = app.list_qdii(
             q="", quick="", status="", share_class="",
-            sort="code_asc", limit=100,
+            sort="code_asc", limit=100, offset=0,
         )
         self.assertEqual([x["code"] for x in result["items"]], ["000001", "000004"])
 
     def test_no_data_filter_means_no_trusted_current_state(self):
         result = app.list_qdii(
             q="", quick="", status="无数据", share_class="",
-            sort="code_asc", limit=100,
+            sort="code_asc", limit=100, offset=0,
         )
         self.assertEqual([x["code"] for x in result["items"]], ["000004"])
 
@@ -47,7 +47,7 @@ class TestAppScope(TemporaryDatabaseCase):
         def codes(quick):
             result = app.list_qdii(
                 q="", quick=quick, status="", share_class="",
-                sort="code_asc", limit=100,
+                sort="code_asc", limit=100, offset=0,
             )
             return [item["code"] for item in result["items"]]
 
@@ -85,7 +85,7 @@ class TestAppScope(TemporaryDatabaseCase):
         def codes(sort, status=""):
             result = app.list_qdii(
                 q="", quick="", status=status, share_class="",
-                sort=sort, limit=100,
+                sort=sort, limit=100, offset=0,
             )
             return [item["code"] for item in result["items"]]
 
@@ -98,6 +98,22 @@ class TestAppScope(TemporaryDatabaseCase):
             ["000005", "000001", "000006", "000007", "000008", "000004"],
         )
         self.assertEqual(codes("limit_asc", "限大额"), ["000006", "000001"])
+
+    def test_list_pagination_keeps_total_and_stable_pages(self):
+        self.add_fund("000005", "测试第五只(QDII)A")
+        first = app.list_qdii(
+            q="", quick="", status="", share_class="",
+            sort="code_asc", limit=1, offset=0,
+        )
+        second = app.list_qdii(
+            q="", quick="", status="", share_class="",
+            sort="code_asc", limit=1, offset=1,
+        )
+        self.assertEqual(first["total_count"], 3)
+        self.assertEqual(first["limit"], 1)
+        self.assertEqual(first["offset"], 0)
+        self.assertEqual([item["code"] for item in first["items"]], ["000001"])
+        self.assertEqual([item["code"] for item in second["items"]], ["000004"])
 
     def test_exchange_fund_detail_is_out_of_scope(self):
         response = app.fund_detail("000002")
@@ -131,7 +147,7 @@ class TestAppScope(TemporaryDatabaseCase):
         )
         result = app.list_qdii(
             q="000001", quick="", status="", share_class="",
-            sort="code_asc", limit=10,
+            sort="code_asc", limit=10, offset=0,
         )
         item = result["items"][0]
         self.assertEqual(item["gf_channel"], "official_public")

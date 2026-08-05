@@ -292,7 +292,8 @@ def list_qdii(q: str = Query(default=""),
               status: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
-              limit: int = Query(default=1000, ge=1, le=1000)):
+              limit: int = Query(default=20, ge=1, le=100),
+              offset: int = Query(default=0, ge=0)):
     """个人场外人民币 QDII 列表及代销/基金公司官网当前信息。
 
     返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
@@ -344,14 +345,20 @@ def list_qdii(q: str = Query(default=""),
         cutoff = _stale_cutoff(conn)
         total_count = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
         rows = [dict(r) for r in conn.execute(
-            f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ?",
-            [cutoff] + params + [limit]).fetchall()]
+            f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ? OFFSET ?",
+            [cutoff] + params + [limit, offset]).fetchall()]
     for row in rows:
         row["comparison_note"], row["comparison_kind"] = _comparison_note(
             row.get("subscribe_status"), row.get("daily_limit_yuan"),
             row.get("gf_status"), row.get("gf_limit"),
             row.get("gf_source"), row.get("gf_channel"))
-    return {"total": len(rows), "total_count": total_count, "items": rows}
+    return {
+        "total": len(rows),
+        "total_count": total_count,
+        "limit": limit,
+        "offset": offset,
+        "items": rows,
+    }
 
 
 @app.get("/api/quota/{code}")

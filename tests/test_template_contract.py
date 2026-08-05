@@ -20,11 +20,11 @@ class TestSearchTemplateContract(unittest.TestCase):
     def test_search_controls_refresh_without_inline_handlers(self):
         self.assertNotIn('onclick="search()"', TEMPLATE)
         self.assertIn(
-            "document.getElementById(id).addEventListener('change', search)",
+            "document.getElementById(id).addEventListener('change', ()=>search())",
             TEMPLATE,
         )
         self.assertIn(
-            "document.getElementById('search-btn').addEventListener('click', search)",
+            "document.getElementById('search-btn').addEventListener('click', ()=>search())",
             TEMPLATE,
         )
 
@@ -42,6 +42,21 @@ class TestSearchTemplateContract(unittest.TestCase):
                 "有限额度 低→高",
                 "最近更新"):
             self.assertIn(text, TEMPLATE)
+
+    def test_lists_have_independent_pagination(self):
+        for pager_id in (
+                "list-pager", "top-pager", "changes-pager",
+                "anomaly-pager", "cross-pager"):
+            self.assertIn(f'id="{pager_id}"', TEMPLATE)
+        self.assertIn("const SEARCH_PAGE_SIZE = 20", TEMPLATE)
+        self.assertIn("offset:String(offset)", TEMPLATE)
+        self.assertIn("const DASHBOARD_PAGE_SIZE = 10", TEMPLATE)
+        self.assertIn("dashboardData[key].slice", TEMPLATE)
+
+    def test_changes_and_anomalies_use_full_width_panels(self):
+        self.assertNotIn('<div class="cols-2">', TEMPLATE)
+        self.assertIn('<table class="changes-table">', TEMPLATE)
+        self.assertIn('class="change-flow">${changeTag(i.change_type)}', TEMPLATE)
 
 
 if __name__ == "__main__":
