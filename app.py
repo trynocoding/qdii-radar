@@ -95,6 +95,14 @@ _RMB_FILTER = (
     "AND f.active=1 AND f.trade_mode='otc'"
 )
 
+# 常用指数快捷筛选。中文全称同时覆盖基金名称中的常见简称。
+_QUICK_NAME_FILTERS = {
+    "nasdaq100": ("纳斯达克100", "纳指100"),
+    "nasdaq": ("纳斯达克", "纳指"),
+    "sp500": ("标普500",),
+    "sp": ("标普",),
+}
+
 # collect_log.task -> quota_current.source 映射(采集任务名 -> 数据源标识)
 _TASK_TO_SOURCE = {
     "quota": SOURCE_EASTMONEY,
@@ -114,19 +122,19 @@ _STATUS_ORDER = """
         ELSE 4 END
 """
 
-# 限额排序键: 不限(开放申购)=∞最高, 暂停=0最低, 限大额按金额, 无数据垫底。
-# 修复 NULL/0 与正数混排时 SQLite 把 NULL 当最小值 -> "不限"被排到"低到高"最前的问题。
+# 可申购额度排序：开放申购视为未见明确上限；暂停/停售不是“0 元额度”，统一靠后；
+# 无可信当前观测最后。有限额度低到高时，先展示真实的正数额度。
 _LIMIT_ASC_KEY = (
-    "CASE WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 0 "
-    "WHEN q.daily_limit_yuan > 0 THEN 1 "
-    "WHEN q.subscribe_status='开放申购' THEN 2 ELSE 3 END, "
-    "q.daily_limit_yuan ASC"
+    "CASE WHEN q.daily_limit_yuan > 0 THEN 0 "
+    "WHEN q.subscribe_status='开放申购' THEN 1 "
+    "WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 2 ELSE 3 END, "
+    "CASE WHEN q.daily_limit_yuan > 0 THEN q.daily_limit_yuan END ASC"
 )
 _LIMIT_DESC_KEY = (
     "CASE WHEN q.subscribe_status='开放申购' THEN 0 "
     "WHEN q.daily_limit_yuan > 0 THEN 1 "
     "WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 2 ELSE 3 END, "
-    "q.daily_limit_yuan DESC"
+    "CASE WHEN q.daily_limit_yuan > 0 THEN q.daily_limit_yuan END DESC"
 )
 
 
@@ -280,6 +288,7 @@ def _stale_cutoff(conn):
 
 @app.get("/api/qdii")
 def list_qdii(q: str = Query(default=""),
+              quick: str = Query(default=""),
               status: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
@@ -308,6 +317,10 @@ def list_qdii(q: str = Query(default=""),
         base += " AND (f.code LIKE ? OR f.name LIKE ? OR f.pinyin LIKE ? OR f.pinyin_full LIKE ?)"
         kw = f"%{q}%"
         params += [kw, kw, kw.upper(), kw.upper()]
+    quick_names = _QUICK_NAME_FILTERS.get(quick)
+    if quick_names:
+        base += " AND (" + " OR ".join("f.name LIKE ?" for _ in quick_names) + ")"
+        params += [f"%{name}%" for name in quick_names]
     if status == "无数据":
         base += " AND q.subscribe_status IS NULL"
     elif status:
@@ -319,13 +332,13 @@ def list_qdii(q: str = Query(default=""),
         params.append(sc)
 
     order = {
-        "buyable": f"{_STATUS_ORDER}, q.daily_limit_yuan DESC",
-        "limit_desc": _LIMIT_DESC_KEY,
-        "limit_asc": _LIMIT_ASC_KEY,
+        "buyable": f"{_STATUS_ORDER}, q.daily_limit_yuan DESC, f.code ASC",
+        "limit_desc": f"{_LIMIT_DESC_KEY}, f.code ASC",
+        "limit_asc": f"{_LIMIT_ASC_KEY}, f.code ASC",
         "code_asc": "f.code ASC",
-        "name_asc": "f.name ASC",
-        "recent": "q.observed_at DESC",
-    }.get(sort, f"{_STATUS_ORDER}, q.daily_limit_yuan DESC")
+        "name_asc": "f.name ASC, f.code ASC",
+        "recent": "q.observed_at DESC, f.code ASC",
+    }.get(sort, f"{_STATUS_ORDER}, q.daily_limit_yuan DESC, f.code ASC")
 
     with get_conn() as conn:
         cutoff = _stale_cutoff(conn)

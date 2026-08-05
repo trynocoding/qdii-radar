@@ -133,6 +133,18 @@
   }
   button.btn:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 7px 20px var(--primary-glow);}
   button.btn:active{transform:translateY(0);}
+  .quick-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+  .quick-filter-label{font-size:12px;color:var(--text-dim);margin-right:2px;}
+  .quick-filter{
+    padding:5px 11px;border:1px solid var(--border);border-radius:20px;
+    background:var(--surface-2);color:var(--text-dim);font-size:12px;cursor:pointer;
+    transition:color .2s,border-color .2s,background .2s,box-shadow .2s;
+  }
+  .quick-filter:hover{color:var(--primary);border-color:var(--primary);}
+  .quick-filter.active{
+    color:#fff;border-color:var(--primary);background:var(--primary);
+    box-shadow:0 3px 12px var(--primary-glow);
+  }
 
   /* ============ 表格 ============ */
   .table-wrap{overflow-x:auto;}
@@ -234,33 +246,36 @@
 
 <div class="panel">
   <h2>基金检索 <span class="hint">代码 / 名称 / 拼音</span></h2>
+  <div class="quick-filters" aria-label="常用指数快捷筛选">
+    <span class="quick-filter-label">常用指数</span>
+    <button type="button" class="quick-filter active" data-quick="" aria-pressed="true">全部</button>
+    <button type="button" class="quick-filter" data-quick="nasdaq100" aria-pressed="false">纳斯达克100</button>
+    <button type="button" class="quick-filter" data-quick="nasdaq" aria-pressed="false">纳斯达克</button>
+    <button type="button" class="quick-filter" data-quick="sp500" aria-pressed="false">标普500</button>
+    <button type="button" class="quick-filter" data-quick="sp" aria-pressed="false">标普</button>
+  </div>
   <div class="toolbar">
     <input type="text" id="q" placeholder="搜索代码 / 名称 / 拼音">
     <select id="share_class">
       <option value="">全部份额</option>
-      <option value="A">A类</option>
-      <option value="C">C类</option>
-      <option value="D">D类</option>
-      <option value="E">E类</option>
-      <option value="I">I类</option>
-      <option value="无">无标识</option>
     </select>
     <select id="status">
       <option value="">全部状态</option>
-      <option value="开放申购">开放申购</option>
+      <option value="开放申购">开放（未见日限额）</option>
       <option value="限大额">限大额</option>
       <option value="暂停申购">暂停申购</option>
-      <option value="暂不销售">暂不销售</option>
-      <option value="无数据">无数据</option>
+      <option value="暂不销售">天天基金暂不销售</option>
+      <option value="无数据">无可信数据</option>
     </select>
     <select id="sort">
       <option value="buyable">可买优先</option>
-      <option value="limit_desc">限额 高到低</option>
-      <option value="limit_asc">限额 低到高</option>
+      <option value="limit_desc">可申购额度 高→低</option>
+      <option value="limit_asc">有限额度 低→高</option>
       <option value="code_asc">按代码</option>
       <option value="name_asc">按名称</option>
+      <option value="recent">最近更新</option>
     </select>
-    <button class="btn" onclick="search()">搜索</button>
+    <button type="button" class="btn" id="search-btn">搜索</button>
   </div>
   <div id="list-meta" class="muted" style="margin:0 0 8px;min-height:16px;font-size:12px"></div>
   <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>官网信息</th><th>采集时间</th></tr></thead>
@@ -271,7 +286,7 @@
   <h2>近 7 日限额趋势</h2>
   <div style="height:280px"><canvas id="trendChart"></canvas></div>
   <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无限额变化数据</div>
-  <div class="muted" style="margin-top:6px;font-size:11px">标记: ● 限大额 · ✕ 暂停申购 · ◆ 开放(不限); 对数轴下暂停/不限以哨兵位置落点, 状态见悬停提示</div>
+  <div class="muted" style="margin-top:6px;font-size:11px">标记: ● 限大额 · ✕ 暂停申购 · ◆ 开放（未见日限额）；对数轴下暂停/开放以哨兵位置落点，状态见悬停提示</div>
 </div>
 
 <div class="panel">
@@ -307,7 +322,15 @@
         crossorigin="anonymous"></script>
 <script>
 const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','暂不销售':'tag-pause','无数据':'tag-nodata'};
-function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${esc(s||'-')}</span>`; }
+function statusLabel(s, source='eastmoney'){
+  if(!s || s==='无数据') return '无可信数据';
+  if(s==='开放申购') return '开放（未见日限额）';
+  if(s==='暂不销售' && source==='eastmoney') return '天天基金暂不销售';
+  return s;
+}
+function statusTag(s, source='eastmoney'){
+  return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${esc(statusLabel(s, source))}</span>`;
+}
 function clsTag(c){
   if(c==='A'||c==='C') return `<span class="cls cls-${c}">${c}</span>`;
   if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
@@ -325,16 +348,16 @@ function fmtLimit(i){
     const value = i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '金额未披露');
     return value + (i.quality==='partial'?' <span class="muted" title="来源未提供可确认的个人金额">待确认</span>':'');
   }
-  if(s==='开放申购') return '<span class="muted">不限</span>';
+  if(s==='开放申购') return '<span class="muted">未见明确限额</span>';
   return '<span class="muted">-</span>';
 }
 function observationTag(status, limit){
   let label, cls = STATUS_CLASS[status] || 'tag-nodata';
   if(status==='限大额') label = `限大额（${limit!=null?fmtYuan(limit):'金额未披露'}）`;
-  else if(status==='开放申购') label = '开放申购（不限）';
+  else if(status==='开放申购') label = '开放（未见日限额）';
   else if(status==='暂停申购') label = '暂停申购';
-  else if(status==='暂不销售') label = '暂不销售';
-  else label = status==='未知' ? '状态未知' : (status || '无数据');
+  else if(status==='暂不销售') label = '天天基金暂不销售';
+  else label = status==='未知' ? '状态未知' : (status || '无可信数据');
   return `<span class="tag ${cls}">${esc(label)}</span>`;
 }
 const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
@@ -347,7 +370,7 @@ function fmtGf(i){
   if(s==='无数据') return `<span class="muted" title="${title} · 未覆盖">-</span>`;
   let txt;
   if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (esc(i.gf_limit_raw) || '金额未披露');
-  else if(s==='开放申购') txt = '不限';
+  else if(s==='开放申购') txt = '未见明确限额';
   else if(s==='暂停申购') txt = '暂停申购';
   else if(s==='暂不销售') txt = '暂不销售';
   else txt = '-';
@@ -368,12 +391,12 @@ function changeTag(ct){
 }
 function anomalyMark(i){ return i && i.is_anomaly? ' <span class="anomaly" title="限额突变待复核">⚠️</span>' : ''; }
 function esc(s){ return (s||'').replace(/[<>&"']/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c])); }
-/* 趋势图 tooltip: 区分暂停/不限/无数据事件(对数轴下这些点用哨兵 y, 需还原真实状态) */
+/* 趋势图 tooltip: 区分暂停/开放/无数据事件(对数轴下这些点用哨兵 y, 需还原真实状态) */
 function trendTooltipLabel(c){
   const rs=c.dataset._rawStatus&&c.dataset._rawStatus[c.dataIndex];
   if(rs==='暂停') return `${c.dataset.label}: 暂停申购`;
-  if(rs==='暂不销售') return `${c.dataset.label}: 暂不销售`;
-  if(rs==='不限') return `${c.dataset.label}: 开放(不限)`;
+  if(rs==='暂不销售') return `${c.dataset.label}: 天天基金暂不销售`;
+  if(rs==='不限') return `${c.dataset.label}: 开放（未见日限额）`;
   if(rs==='无数据') return `${c.dataset.label}: -`;
   return `${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`;
 }
@@ -565,8 +588,9 @@ async function loadTrends(){
 async function loadStats(){
   try{
     const r = await (await fetch('/api/stats')).json();
-    const dist = (r.status_dist||[]).map(d => `<b>${esc(d.subscribe_status)}</b> ${d.c}`).join(' · ');
+    const dist = (r.status_dist||[]).map(d => `<b>${esc(statusLabel(d.subscribe_status))}</b> ${d.c}`).join(' · ');
     const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
+    syncShareClassOptions(r.share_class_dist||[]);
     const baseMs = r.latest_collect? new Date(r.latest_collect).getTime() : null;
     // 各源时效: 展示名 + 覆盖数 + 最近成功时间 + 与主源时间差 + 成功/失败数
     const srcList = (r.sources||[]).map(s => {
@@ -625,16 +649,16 @@ async function loadDashboard(){
     (r.cross_check||[]).map(i => {
       const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
       const emTxt = i.em_status==='限大额' ? (i.em_limit!=null? fmtYuan(i.em_limit) : '金额未披露')
-                  : (i.em_status==='开放申购' ? '不限' : '');
+                  : (i.em_status==='开放申购' ? '未见明确限额' : '');
       const gfTxt = i.gf_status==='限大额' ? (i.gf_limit!=null? fmtYuan(i.gf_limit) : '金额未披露')
-                  : (i.gf_status==='开放申购' ? '不限' : '');
+                  : (i.gf_status==='开放申购' ? '未见明确限额' : '');
       const note = i.comparison_note || '来源信息不同';
       const cls = i.comparison_kind==='same' ? 'gf-fill' : (i.comparison_kind==='neutral' ? '' : 'gf-diff');
       const scope = i.gf_channel==='direct_online' ? '网上直销' : '公开规则（未标明销售渠道）';
       const gfTitle = (src ? src+'官网' : '基金公司官网') + ' · ' + scope;
       const emCell = `${statusTag(i.em_status)} <span class="limit-val">${emTxt||'-'}</span>`;
       const gfCell = i.gf_status
-        ? `${statusTag(i.gf_status)} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>`
+        ? `${statusTag(i.gf_status, 'official')} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>`
         : '<span class="muted">-</span>';
       const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
       return `<tr class="data-row" ${a11y(i)}>
@@ -650,7 +674,41 @@ async function loadDashboard(){
   }
 }
 
+const QUICK_FILTER_LABELS = {
+  nasdaq100:'纳斯达克100', nasdaq:'纳斯达克', sp500:'标普500', sp:'标普'
+};
+let activeQuickFilter = '';
+let searchRequestId = 0;
+
+function syncShareClassOptions(rows){
+  const select = document.getElementById('share_class');
+  const selected = select.value;
+  const classes = [...new Set(rows.map(row=>row.share_class||'-'))]
+    .sort((a,b)=> a==='-' ? 1 : (b==='-' ? -1 : a.localeCompare(b)));
+  select.replaceChildren(new Option('全部份额', ''));
+  classes.forEach(value=>{
+    select.add(new Option(value==='-' ? '无标识' : `${value}类`, value==='-' ? '无' : value));
+  });
+  if([...select.options].some(option=>option.value===selected)) select.value = selected;
+}
+
+function syncQuickFilters(){
+  document.querySelectorAll('.quick-filter').forEach(btn=>{
+    const active = activeQuickFilter !== null && btn.dataset.quick === activeQuickFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function setQuickFilter(value){
+  activeQuickFilter = value;
+  document.getElementById('q').value = '';
+  syncQuickFilters();
+  search();
+}
+
 async function search(){
+  const requestId = ++searchRequestId;
   const q = document.getElementById('q').value.trim();
   const sc = document.getElementById('share_class').value;
   const status = document.getElementById('status').value;
@@ -661,7 +719,14 @@ async function search(){
   if(meta) meta.innerHTML = '<span class="muted">加载中…</span>';
   tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
   try{
-    const r = await (await fetch(`/api/qdii?q=${encodeURIComponent(q)}&share_class=${sc}&status=${status}&sort=${sort}&limit=${limit}`)).json();
+    const params = new URLSearchParams({
+      q, quick:activeQuickFilter||'', share_class:sc, status, sort,
+      limit:String(limit)
+    });
+    const response = await fetch('/api/qdii?' + params.toString());
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const r = await response.json();
+    if(requestId !== searchRequestId) return;
     expandedCode = null;
     const items = r.items||[];
     tbody.innerHTML =
@@ -677,15 +742,32 @@ async function search(){
     // 总数(独立 COUNT, 不含 limit); 本地 QDII 量级 <1000, 首屏即全量, 无需分页/展开
     const total = r.total_count!=null? r.total_count : items.length;
     if(meta){
-      meta.innerHTML = total>0 ? `共 <b>${total}</b> 条` : '';
+      const applied = [];
+      if(q) applied.push(`关键词：${esc(q)}`);
+      if(activeQuickFilter) applied.push(`指数：${QUICK_FILTER_LABELS[activeQuickFilter]}`);
+      if(sc) applied.push(`份额：${esc(document.getElementById('share_class').selectedOptions[0].textContent)}`);
+      if(status) applied.push(`状态：${esc(document.getElementById('status').selectedOptions[0].textContent)}`);
+      applied.push(`排序：${esc(document.getElementById('sort').selectedOptions[0].textContent)}`);
+      meta.innerHTML = `共 <b>${total}</b> 条 · ${applied.join(' · ')}`;
     }
   }catch(e){
+    if(requestId !== searchRequestId) return;
     if(meta) meta.innerHTML = '<span style="color:var(--red)">加载失败,请稍后重试</span>';
     tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
   }
 }
 
+document.getElementById('q').addEventListener('input', ()=>{
+  if(activeQuickFilter !== null){ activeQuickFilter = null; syncQuickFilters(); }
+});
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
+document.getElementById('search-btn').addEventListener('click', search);
+document.querySelectorAll('.quick-filter').forEach(btn=>{
+  btn.addEventListener('click', ()=>setQuickFilter(btn.dataset.quick));
+});
+['share_class','status','sort'].forEach(id=>{
+  document.getElementById(id).addEventListener('change', search);
+});
 /* 点击行展开详情: 事件委托读 data-code, 避免内联 onclick 把 code 拼进 JS 字符串 */
 document.addEventListener('click', e=>{
   const tr = e.target.closest && e.target.closest('tr.data-row');
