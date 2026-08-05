@@ -58,6 +58,16 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('<table class="changes-table">', TEMPLATE)
         self.assertIn('class="change-flow">${changeTag(i.change_type)}', TEMPLATE)
 
+    def test_stats_cards_use_structured_compact_layout(self):
+        for class_name in (
+                "stat-total", "stat-freshness", "stat-status", "stat-share",
+                "source-grid", "status-list", "share-list"):
+            self.assertIn(class_name, TEMPLATE)
+        self.assertIn("grid-template-columns:repeat(12,minmax(0,1fr))", TEMPLATE)
+        self.assertIn("主源：天天基金代销", TEMPLATE)
+        self.assertIn("可信覆盖数", TEMPLATE)
+        self.assertIn("相关官方公告", TEMPLATE)
+
 
 if __name__ == "__main__":
     unittest.main()

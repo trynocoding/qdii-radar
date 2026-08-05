@@ -87,21 +87,49 @@
   h2 .hint{font-size:12px;font-weight:400;color:var(--text-faint);margin-left:2px;}
 
   /* ============ 统计卡片 ============ */
-  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:22px;}
+  .stats{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;margin-bottom:22px;}
   .stat{
-    position:relative;overflow:hidden;padding:16px 18px;border-radius:16px;
+    position:relative;overflow:hidden;min-height:190px;padding:16px 18px;border-radius:16px;
     background:var(--surface);backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);
     border:1px solid var(--border);box-shadow:var(--shadow-sm);
     transition:transform .28s, box-shadow .28s, border-color .28s;
   }
+  .stat-total{grid-column:span 2;}
+  .stat-freshness{grid-column:span 5;}
+  .stat-status{grid-column:span 3;}
+  .stat-share{grid-column:span 2;}
   .stat:hover{transform:translateY(-3px);border-color:var(--border-strong);box-shadow:var(--shadow);}
   .stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(180deg,var(--primary),var(--primary-2));opacity:.85;}
   .stat .label{font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:6px;}
   .stat .value{font-size:24px;font-weight:700;margin-top:6px;letter-spacing:.5px;
     background:linear-gradient(120deg,var(--primary),var(--primary-2));-webkit-background-clip:text;background-clip:text;color:transparent;}
   .stat .value.sm{font-size:15px;}
+  .stat .value small{font-size:11px;font-weight:500;color:var(--text-dim);-webkit-text-fill-color:var(--text-dim);}
   .stat .sub{font-size:12px;color:var(--text-dim);margin-top:7px;line-height:1.7;}
   .stat .sub b{color:var(--text);font-weight:600;}
+  .stat-note{font-size:11px;color:var(--text-faint);margin-top:3px;}
+  .stat-foot{font-size:11px;color:var(--text-faint);margin-top:12px;padding-top:10px;border-top:1px solid var(--border);}
+  .source-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:11px;}
+  .source-item{min-width:0;padding:8px 9px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2);}
+  .source-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;}
+  .source-head span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);}
+  .source-head b{flex-shrink:0;color:var(--text);font-size:12px;}
+  .source-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:4px;color:var(--text-faint);font-size:10.5px;}
+  .source-run-ok{color:var(--green);}
+  .source-run-fail{color:var(--red);}
+  .source-lag{color:var(--text-faint);}
+  .source-lead{color:var(--amber);}
+  .lag-note{display:inline-block;margin-top:5px;padding:2px 7px;border-radius:10px;background:var(--amber-bg);color:var(--amber);font-size:10.5px;}
+  .status-list{display:grid;gap:5px;margin-top:11px;}
+  .status-item{display:flex;align-items:center;gap:7px;min-height:25px;padding:3px 8px;border-radius:8px;background:var(--surface-2);font-size:11.5px;}
+  .status-item::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--text-faint);flex-shrink:0;}
+  .status-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);}
+  .status-item b{margin-left:auto;color:var(--text);font-size:12px;}
+  .status-open::before{background:var(--green);}.status-limit::before{background:var(--amber);}
+  .status-stop::before{background:var(--red);}.status-nodata::before{background:var(--text-faint);}
+  .share-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px;}
+  .share-item{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font-size:11px;}
+  .share-item b{color:var(--text);}.share-item span{color:var(--text-faint);}
 
   /* ============ 面板 ============ */
   .panel{
@@ -208,11 +236,20 @@
   #back-top.show{opacity:1;pointer-events:auto;}
   #back-top:hover{transform:translateY(-3px);color:var(--primary-2);}
 
+  @media(max-width:1100px){
+    .stat-total{grid-column:span 3;}
+    .stat-freshness{grid-column:span 9;}
+    .stat-status,.stat-share{grid-column:span 6;}
+  }
   @media(max-width:820px){
+    .stat-total{grid-column:span 4;}
+    .stat-freshness{grid-column:span 8;}
     .brand-sub{display:none;}
     body{padding:0 14px 50px;}
   }
   @media(max-width:640px){
+    .stat-total,.stat-freshness,.stat-status,.stat-share{grid-column:span 12;}
+    .stat{min-height:0;}
     /* 检索结果卡片化: 8 列表格横向滚动效率差, 改为双列卡片 */
     #list-table thead{display:none;}
     #list-table tbody tr.data-row{
@@ -600,31 +637,44 @@ async function loadTrends(){
 async function loadStats(){
   try{
     const r = await (await fetch('/api/stats')).json();
-    const dist = (r.status_dist||[]).map(d => `<b>${esc(statusLabel(d.subscribe_status))}</b> ${d.c}`).join(' · ');
-    const cls = (r.share_class_dist||[]).map(d => `<b>${d.share_class||'-'}</b> ${d.c}`).join(' · ');
+    const dist = (r.status_dist||[]).map(d => {
+      const status = d.subscribe_status;
+      const tone = status==='开放申购' ? 'status-open' : (status==='限大额' ? 'status-limit' : (status==='无数据' ? 'status-nodata' : 'status-stop'));
+      return `<div class="status-item ${tone}"><span title="${esc(statusLabel(status))}">${esc(statusLabel(status))}</span><b>${d.c}</b></div>`;
+    }).join('');
+    const cls = (r.share_class_dist||[]).map(d => {
+      const label = !d.share_class || d.share_class==='-' ? '无标识' : d.share_class;
+      return `<span class="share-item"><b>${esc(label)}</b><span>${d.c}</span></span>`;
+    }).join('');
     syncShareClassOptions(r.share_class_dist||[]);
     const baseMs = r.latest_collect? new Date(r.latest_collect).getTime() : null;
-    // 各源时效: 展示名 + 覆盖数 + 最近成功时间 + 与主源时间差 + 成功/失败数
+    // 各源时效拆成独立信息块，避免来源名称、时间和运行结果挤成连续长句。
     const srcList = (r.sources||[]).map(s => {
       const run = s.last_run;
-      const runTxt = run ? (run.fail > 0 ? ` · <span style="color:var(--red);font-weight:600">失败${run.fail}</span>` : ` · <span style="color:var(--green)">成功${run.success}</span>${run.no_data?` · <span class="muted">无数据${run.no_data}</span>`:''}`) : '';
+      const runs = [];
+      if(run && run.success!=null) runs.push(`<span class="source-run-ok">成功 ${run.success}</span>`);
+      if(run && run.fail) runs.push(`<span class="source-run-fail">失败 ${run.fail}</span>`);
+      if(run && run.no_data) runs.push(`<span>无数据 ${run.no_data}</span>`);
       let diffTxt = '';
       if(baseMs!=null && s.latest){
         const dm = Math.round((new Date(s.latest).getTime() - baseMs)/60000);
-        if(dm>0) diffTxt = ` · <span style="color:var(--amber)">较主源快${dm}分钟</span>`;
-        else if(dm<0) diffTxt = ` · <span class="muted">较主源慢${-dm}分钟</span>`;
+        if(dm>0) diffTxt = `<span class="source-lead">快 ${dm} 分钟</span>`;
+        else if(dm<0) diffTxt = `<span class="source-lag">慢 ${-dm} 分钟</span>`;
       }
-      return `<div>${esc(s.display_name)} <b>${s.count}</b> · <span class="muted">${fmtTime(s.latest)}</span>${runTxt}${diffTxt}</div>`;
+      return `<div class="source-item">
+        <div class="source-head"><span title="${esc(s.display_name)}">${esc(s.display_name)}</span><b title="可信覆盖数">覆盖 ${s.count}</b></div>
+        <div class="source-meta"><span>${fmtTime(s.latest)}</span>${runs.join('')}${diffTxt}</div>
+      </div>`;
     }).join('');
     // 主源(代销)若滞后于其他源,提示用户主列表数据非最新
     const srcLatest = (r.sources||[]).map(s=>s.latest).filter(Boolean).sort().pop();
     const lag = srcLatest && r.latest_collect && srcLatest > r.latest_collect;
-    const lagNote = lag ? `<div style="margin-bottom:4px;color:var(--amber)">主源(代销)较最新源滞后</div>` : '';
+    const lagNote = lag ? '<span class="lag-note">主源较最新来源滞后</span>' : '';
     document.getElementById('stats').innerHTML = `
-      <div class="stat"><div class="label">场外人民币 QDII</div><div class="value">${r.total_qdii}</div><div class="sub">已排除场内 ETF</div></div>
-      <div class="stat"><div class="label">数据时效 <span class="muted" style="font-weight:400;font-size:11px">主源·代销</span></div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="sub">${lagNote}${srcList||'-'}</div></div>
-      <div class="stat"><div class="label">状态分布</div><div class="sub">${dist||'-'}</div></div>
-      <div class="stat"><div class="label">份额类别</div><div class="sub">${cls||'-'}</div><div class="sub">官方公告 ${r.official_announcements||0} 条</div></div>`;
+      <div class="stat stat-total"><div class="label">场外人民币 QDII</div><div class="value">${r.total_qdii} <small>只</small></div><div class="stat-note">个人场外人民币份额</div><div class="stat-foot">已排除场内 ETF</div></div>
+      <div class="stat stat-freshness"><div class="label">数据时效</div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="stat-note">主源：天天基金代销 ${lagNote}</div><div class="source-grid">${srcList||'<span class="muted">暂无来源数据</span>'}</div></div>
+      <div class="stat stat-status"><div class="label">状态分布</div><div class="status-list">${dist||'<span class="muted">暂无状态数据</span>'}</div></div>
+      <div class="stat stat-share"><div class="label">份额类别</div><div class="share-list">${cls||'<span class="muted">暂无份额数据</span>'}</div><div class="stat-foot">相关官方公告 <b>${r.official_announcements||0}</b> 条</div></div>`;
     const lu = document.getElementById('last-update');
     if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
   }catch(e){
