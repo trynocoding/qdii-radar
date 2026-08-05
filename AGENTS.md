@@ -6,7 +6,7 @@ The application is a small Python 3.12+ service. `app.py` exposes the FastAPI UI
 
 ## Build, Test, and Development Commands
 
-- `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` creates a reproducible local environment.
+- `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt` creates a reproducible local environment.
 - `.venv/bin/python db.py` initializes the SQLite database.
 - `QDII_DOCS=1 .venv/bin/python app.py` starts the local service at `http://localhost:8000` with API docs enabled.
 - `.venv/bin/python scheduler.py quota --limit 20` performs a bounded live collector check; avoid unnecessary full runs because sources are rate-limited.
