@@ -103,20 +103,21 @@ _TASK_TO_SOURCE = {
     "quota_efunds": SOURCE_EFUNDS,
 }
 
-# 按申购状态排序权重：开放申购 > 限大额 > 无数据 > 暂停 > 未知
+# 按申购状态排序权重：开放申购 > 限大额 > 无数据 > 暂停/暂不销售 > 未知
 _STATUS_ORDER = """
     CASE q.subscribe_status
         WHEN '开放申购' THEN 0
         WHEN '限大额'   THEN 1
         WHEN '无数据'   THEN 2
         WHEN '暂停申购' THEN 3
+        WHEN '暂不销售' THEN 3
         ELSE 4 END
 """
 
 # 限额排序键: 不限(开放申购)=∞最高, 暂停=0最低, 限大额按金额, 无数据垫底。
 # 修复 NULL/0 与正数混排时 SQLite 把 NULL 当最小值 -> "不限"被排到"低到高"最前的问题。
 _LIMIT_ASC_KEY = (
-    "CASE WHEN q.subscribe_status='暂停申购' THEN 0 "
+    "CASE WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 0 "
     "WHEN q.daily_limit_yuan > 0 THEN 1 "
     "WHEN q.subscribe_status='开放申购' THEN 2 ELSE 3 END, "
     "q.daily_limit_yuan ASC"
@@ -124,7 +125,7 @@ _LIMIT_ASC_KEY = (
 _LIMIT_DESC_KEY = (
     "CASE WHEN q.subscribe_status='开放申购' THEN 0 "
     "WHEN q.daily_limit_yuan > 0 THEN 1 "
-    "WHEN q.subscribe_status='暂停申购' THEN 2 ELSE 3 END, "
+    "WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 2 ELSE 3 END, "
     "q.daily_limit_yuan DESC"
 )
 
@@ -167,15 +168,54 @@ def _latest_join(source, alias="q"):
     )
 
 
-def _direct_join(alias="gf"):
-    """JOIN 当前官网直销渠道观测。
-    一只基金只属一家公司, 故仅一个官网源; 自动覆盖所有已接入官网源(广发/博时/...)。"""
+def _official_join(alias="gf"):
+    """JOIN 当前基金公司官网观测。
+
+    易方达数据明确区分网上直销；广发、博时仅提供官网公开限额字段。
+    一只基金只属一家公司，故当前只会匹配一个官网源。
+    """
     return (
         f"LEFT JOIN quota_current {alias} "
         f"ON {alias}.fund_code=f.code AND {alias}.source!='eastmoney' "
-        f"AND {alias}.channel='direct_online' AND {alias}.investor_type='individual' "
+        f"AND {alias}.investor_type='individual' "
         f"AND {alias}.operation='subscription'"
     )
+
+
+def _comparison_note(em_status, em_limit, official_status, official_limit,
+                     official_source=None, official_channel=None):
+    """生成保守的跨来源说明，不把官网字段当作代销数据的补全或真值。"""
+    if not em_status and not official_status:
+        return "无数据", "neutral"
+    if not em_status or not official_status:
+        return "仅单一来源", "neutral"
+
+    is_direct = (official_channel == "direct_online"
+                 or official_source == SOURCE_EFUNDS)
+    if em_status == "暂不销售":
+        if is_direct:
+            return "天天基金暂不销售；网上直销状态见右列", "different"
+        return "天天基金暂不销售；官网规则未标明销售渠道", "uncertain"
+
+    same = em_status == official_status and em_limit == official_limit
+    if is_direct:
+        if same:
+            return "代销与网上直销规则一致", "same"
+        if (em_status == official_status == "限大额"
+                and em_limit is None and official_limit is not None):
+            return "天天基金未披露金额；网上直销另有额度", "uncertain"
+        if em_status == official_status == "限大额":
+            return "代销与网上直销额度不同", "different"
+        return "代销与网上直销状态不同", "different"
+
+    if same:
+        return "规则字段一致；官网信息未标明销售渠道", "uncertain"
+    if (em_status == official_status == "限大额"
+            and em_limit is None and official_limit is not None):
+        return "天天基金未披露金额；官网额度不能补全代销", "uncertain"
+    if em_status == official_status == "限大额":
+        return "两来源额度不同；渠道/口径可能不同", "different"
+    return "两来源规则不同；渠道/口径可能不同", "different"
 
 
 def _announcement_join(alias="oa"):
@@ -189,9 +229,14 @@ def _announcement_join(alias="oa"):
 def _change_type(cur_status, prev_status, is_anomaly=0):
     """根据前后申购状态判定变化类型(用于近期变化看板分类着色)。
 
-    返回: 暂停 / 恢复 / 限额调整 / 状态切换 / 变化；is_anomaly 时追加"+异常"
+    返回: 停售 / 恢复销售 / 暂停 / 恢复 / 限额调整 / 状态切换 / 变化；
+    is_anomaly 时追加"+异常"。
     """
-    if cur_status == "暂停申购" and prev_status != "暂停申购":
+    if cur_status == "暂不销售" and prev_status != "暂不销售":
+        ct = "停售"
+    elif prev_status == "暂不销售" and cur_status != "暂不销售":
+        ct = "恢复销售"
+    elif cur_status == "暂停申购" and prev_status != "暂停申购":
         ct = "暂停"
     elif prev_status == "暂停申购" and cur_status != "暂停申购":
         ct = "恢复"
@@ -228,7 +273,7 @@ def list_qdii(q: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
               limit: int = Query(default=1000, ge=1, le=1000)):
-    """个人场外人民币 QDII 列表及代销/官网直销当前额度。
+    """个人场外人民币 QDII 列表及代销/基金公司官网当前信息。
 
     返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
     """
@@ -236,7 +281,7 @@ def list_qdii(q: str = Query(default=""),
         "f.code, f.name, f.type, f.currency, f.share_class, "
         "q.subscribe_status, q.daily_limit_yuan, q.daily_limit_raw, "
         "q.observed_at AS collected_at, q.is_anomaly, q.quality, "
-        "gf.source AS gf_source, gf.subscribe_status AS gf_status, "
+        "gf.source AS gf_source, gf.channel AS gf_channel, gf.subscribe_status AS gf_status, "
         "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw, "
         "gf.observed_at AS gf_observed_at, gf.quality AS gf_quality, "
         "oa.title AS announcement_title, oa.announcement_date, oa.url AS announcement_url, "
@@ -244,7 +289,7 @@ def list_qdii(q: str = Query(default=""),
     )
     # FROM + WHERE 主体,COUNT 与 SELECT 共用
     base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-            f"{_direct_join('gf')} "
+            f"{_official_join('gf')} "
             f"{_announcement_join('oa')} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER}")
     params = [SOURCE_EASTMONEY]
@@ -277,6 +322,11 @@ def list_qdii(q: str = Query(default=""),
         rows = [dict(r) for r in conn.execute(
             f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ?",
             [cutoff] + params + [limit]).fetchall()]
+    for row in rows:
+        row["comparison_note"], row["comparison_kind"] = _comparison_note(
+            row.get("subscribe_status"), row.get("daily_limit_yuan"),
+            row.get("gf_status"), row.get("gf_limit"),
+            row.get("gf_source"), row.get("gf_channel"))
     return {"total": len(rows), "total_count": total_count, "items": rows}
 
 
@@ -316,7 +366,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         if not fund:
             return JSONResponse({"error": "基金不存在"}, status_code=404)
         current = conn.execute(
-            "SELECT source,subscribe_status,daily_limit_yuan,daily_limit_raw,"
+            "SELECT source,channel,subscribe_status,daily_limit_yuan,daily_limit_raw,"
             "observed_at AS collected_at,is_anomaly,quality FROM quota_current "
             "WHERE fund_code=? AND investor_type='individual' AND operation='subscription' "
             "ORDER BY observed_at DESC",
@@ -334,26 +384,23 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
             (code,),
         ).fetchone()
     latest = {r["source"]: dict(r) for r in current}
-    # 渠道差异提示，不把直销和代销误称为相互校验。
+    # 来源差异提示：明确区分渠道状态与仅公开额度的官网字段。
     em = latest.get(SOURCE_EASTMONEY)
     gf, gf_src = None, None
     for src, snap in latest.items():
         if src != SOURCE_EASTMONEY:
             gf, gf_src = snap, src
             break
-    if em and gf:
-        em_v, gf_v = em["daily_limit_yuan"], gf["daily_limit_yuan"]
-        if em["subscribe_status"] == gf["subscribe_status"] and em_v == gf_v:
-            verdict = "一致"
-        elif em["subscribe_status"] == gf["subscribe_status"] == "限大额" and em_v is None and gf_v is not None:
-            verdict = "代销金额缺失"
-        elif em["subscribe_status"] == gf["subscribe_status"] == "限大额" and em_v is not None and gf_v is not None:
-            verdict = f"官网额度更高({gf_src})" if gf_v > em_v else f"代销额度更高({gf_src})"
-        else:
-            verdict = "状态/数值差异"
-    else:
-        verdict = "仅单源" if (em or gf) else "无数据"
+    verdict, verdict_kind = _comparison_note(
+        em.get("subscribe_status") if em else None,
+        em.get("daily_limit_yuan") if em else None,
+        gf.get("subscribe_status") if gf else None,
+        gf.get("daily_limit_yuan") if gf else None,
+        gf_src,
+        gf.get("channel") if gf else None,
+    )
     return {"fund": dict(fund), "latest": latest, "verdict": verdict,
+            "verdict_kind": verdict_kind,
             "history": [dict(r) for r in rows],
             "announcement": dict(announcement) if announcement else None}
 
@@ -403,14 +450,15 @@ def dashboard():
             "ORDER BY q.collected_at DESC LIMIT 30"
         ).fetchall()
 
-        # 渠道差异：官网直销与天天基金代销的个人申购规则不同。
+        # 来源差异：天天基金代销与基金公司官网公开信息不同。
         cross = conn.execute(
             f"SELECT f.code, f.name, f.share_class, "
             f"q.subscribe_status AS em_status, q.daily_limit_yuan AS em_limit, "
-            f"gf.source AS gf_source, gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
+            f"gf.source AS gf_source, gf.channel AS gf_channel, "
+            f"gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
             f"gf.daily_limit_raw AS gf_limit_raw, q.observed_at AS collected_at "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-            f"{_direct_join('gf')} "
+            f"{_official_join('gf')} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"AND gf.subscribe_status IS NOT NULL "
             f"AND (q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
@@ -424,11 +472,18 @@ def dashboard():
         d["change_type"] = _change_type(
             d.get("cur_status"), d.get("prev_status"), d.get("cur_anomaly"))
         recent_changes.append(d)
+    cross_check = []
+    for r in cross:
+        d = dict(r)
+        d["comparison_note"], d["comparison_kind"] = _comparison_note(
+            d.get("em_status"), d.get("em_limit"), d.get("gf_status"),
+            d.get("gf_limit"), d.get("gf_source"), d.get("gf_channel"))
+        cross_check.append(d)
     return {
         "top_buyable": [dict(r) for r in top],
         "recent_changes": recent_changes,
         "anomalies": [dict(r) for r in anomaly],
-        "cross_check": [dict(r) for r in cross],
+        "cross_check": cross_check,
     }
 
 

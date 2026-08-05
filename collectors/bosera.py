@@ -1,11 +1,11 @@
-"""博时基金官网直销限额采集器(批量列表模式)。
+"""博时基金官网公开限额采集器(批量列表模式)。
 
 博时无逐只 JSON 接口，但基金列表页 fund/index.html 内嵌 window.fundListJson
 全量数组(761 只)，含 limitLargeDesc 限额字段。一次请求批量获取，本地过滤博时
-旗下 QDII，记录个人官网直销渠道规则。
+旗下 QDII。该字段没有销售渠道标记，因此不把它解释为网上直销可申购。
 
 limitLargeDesc 语义:
-  '' / ' '(空格)               -> 开放申购(无单日上限)
+  '' / ' '(空格)               -> 未披露限额，不推断开放申购
   '暂停申购'                    -> 暂停申购
   '单日基金账号限额500,000.00元' -> 限大额, 单日上限 50万元
   多类型(机构/产品/个人)含多个金额 -> 优先个人；无明确个人标签时取最小值
@@ -57,7 +57,7 @@ def parse_bosera_desc(desc):
     """解析 limitLargeDesc。
 
     返回 dict(subscribe_status, daily_limit_yuan, daily_limit_raw, raw_text)。
-    语义(与代销源对齐): 0=暂停, N=限大额上限, None=开放/未知。
+    语义: 0=暂停, N=限大额上限, None=无数据/未知。
     """
     raw = desc or ""
     s = raw.strip()
@@ -80,7 +80,7 @@ def parse_bosera_desc(desc):
                 "daily_limit_raw": s, "raw_text": raw}
 
     if not s:
-        return {"subscribe_status": "开放申购", "daily_limit_yuan": None,
+        return {"subscribe_status": "无数据", "daily_limit_yuan": None,
                 "daily_limit_raw": None, "raw_text": raw}
 
     return {"subscribe_status": "未知", "daily_limit_yuan": None,
@@ -103,7 +103,7 @@ def get_bosera_codes():
 
 
 def collect_bosera(run_id=None):
-    """采集博时官网个人直销限额(批量)。返回 (success, no_data, fail)。"""
+    """采集博时官网公开限额(批量)。返回 (success, no_data, fail)。"""
     codes = get_bosera_codes()
     codeset = set(codes)
     arr = fetch_bosera_list()

@@ -31,11 +31,15 @@ class TestLegacyMigration(unittest.TestCase):
                     );
                     INSERT INTO funds(code,name,is_qdii,currency,share_class,updated_at)
                       VALUES ('000001','测试ETF(QDII)',1,'人民币','-','2026-01-01T00:00:00'),
-                             ('000002','测试ETF联接(QDII)A',1,'人民币','A','2026-01-01T00:00:00');
+                             ('000002','测试ETF联接(QDII)A',1,'人民币','A','2026-01-01T00:00:00'),
+                             ('000003','广发全球测试(QDII)A',1,'人民币','A','2026-01-01T00:00:00'),
+                             ('000004','博时全球测试(QDII)A',1,'人民币','A','2026-01-01T00:00:00');
                     INSERT INTO quota_snapshots(
                       fund_code,source,subscribe_status,daily_limit_yuan,collected_at)
                       VALUES ('000001','eastmoney','无数据',NULL,'2026-01-01T00:00:00'),
-                             ('000002','eastmoney','限大额',1000,'2026-01-01T00:00:00');
+                             ('000002','eastmoney','限大额',1000,'2026-01-01T00:00:00'),
+                             ('000003','guangfa','开放申购',NULL,'2026-01-01T00:00:00'),
+                             ('000004','bosera','限大额',100,'2026-01-01T00:00:00');
                     """
                 )
             old_path, old_initialized = db.DB_PATH, db._initialized
@@ -46,13 +50,22 @@ class TestLegacyMigration(unittest.TestCase):
                 with db.get_conn() as conn:
                     modes = dict(conn.execute("SELECT code,trade_mode FROM funds"))
                     current = conn.execute(
-                        "SELECT fund_code,daily_limit_yuan FROM quota_current"
+                        "SELECT fund_code,daily_limit_yuan,channel FROM quota_current "
+                        "ORDER BY fund_code"
                     ).fetchall()
                     qualities = dict(conn.execute(
                         "SELECT subscribe_status,quality FROM quota_snapshots"
                     ))
-                self.assertEqual(modes, {"000001": "exchange", "000002": "otc"})
-                self.assertEqual([(r[0], r[1]) for r in current], [("000002", 1000)])
+                self.assertEqual(
+                    modes,
+                    {"000001": "exchange", "000002": "otc",
+                     "000003": "otc", "000004": "otc"},
+                )
+                self.assertEqual(
+                    [(r[0], r[1], r[2]) for r in current],
+                    [("000002", 1000, "distributor"),
+                     ("000004", 100, "official_public")],
+                )
                 self.assertEqual(qualities["无数据"], "no_data")
             finally:
                 db.DB_PATH = old_path

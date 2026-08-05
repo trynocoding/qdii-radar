@@ -29,6 +29,14 @@ class TestQuotaStore(TemporaryDatabaseCase):
         self.assertEqual(current["investor_type"], "individual")
         self.assertEqual(current["channel"], "distributor")
 
+    def test_official_limit_without_channel_is_not_labelled_direct(self):
+        save_observation("000001", "guangfa", observation("限大额", 100, "100元"))
+        with db.get_conn() as conn:
+            current = conn.execute(
+                "SELECT channel FROM quota_current WHERE source='guangfa'"
+            ).fetchone()
+        self.assertEqual(current["channel"], "official_public")
+
     def test_no_data_and_partial_do_not_destroy_exact_current(self):
         save_observation("000001", "eastmoney", observation("限大额", 1000, "1000元"))
         self.assertEqual(

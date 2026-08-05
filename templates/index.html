@@ -209,7 +209,7 @@
     #list-table tbody td:nth-child(4)::before{content:"份额";}
     #list-table tbody td:nth-child(5)::before{content:"代销状态";}
     #list-table tbody td:nth-child(6)::before{content:"代销限额";}
-    #list-table tbody td:nth-child(7)::before{content:"直销限额";}
+    #list-table tbody td:nth-child(7)::before{content:"官网信息";}
     #list-table tbody td:nth-child(8)::before{content:"采集时间";}
     .toolbar input,.toolbar select,.toolbar button{flex:1 1 calc(50% - 5px);min-width:0;}
     .toolbar input[type=text]{flex:1 1 100%;}
@@ -249,6 +249,7 @@
       <option value="开放申购">开放申购</option>
       <option value="限大额">限大额</option>
       <option value="暂停申购">暂停申购</option>
+      <option value="暂不销售">暂不销售</option>
       <option value="无数据">无数据</option>
     </select>
     <select id="sort">
@@ -261,7 +262,7 @@
     <button class="btn" onclick="search()">搜索</button>
   </div>
   <div id="list-meta" class="muted" style="margin:0 0 8px;min-height:16px;font-size:12px"></div>
-  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>直销限额</th><th>采集时间</th></tr></thead>
+  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>官网信息</th><th>采集时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
 </div>
 
@@ -292,8 +293,8 @@
 </div>
 
 <div class="panel">
-  <h2>渠道额度差异 <span class="hint">代销 vs 官网直销</span></h2>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>代销限额</th><th>直销限额</th><th>说明</th></tr></thead>
+  <h2>来源信息差异 <span class="hint">天天基金代销 vs 基金公司官网</span></h2>
+  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>天天基金</th><th>基金公司官网</th><th>说明</th></tr></thead>
   <tbody id="cross-tbody"></tbody></table></div>
 </div>
 
@@ -303,7 +304,7 @@
         integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"
         crossorigin="anonymous"></script>
 <script>
-const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','无数据':'tag-nodata'};
+const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','暂不销售':'tag-pause','无数据':'tag-nodata'};
 function statusTag(s){ return `<span class="tag ${STATUS_CLASS[s]||'tag-nodata'}">${esc(s||'-')}</span>`; }
 function clsTag(c){
   if(c==='A'||c==='C') return `<span class="cls cls-${c}">${c}</span>`;
@@ -319,16 +320,17 @@ function fmtLimit(i){
   if(!i) return '-';
   const s = i.subscribe_status;
   if(s==='限大额'){
-    const value = i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '限大额');
+    const value = i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '金额未披露');
     return value + (i.quality==='partial'?' <span class="muted" title="来源未提供可确认的个人金额">待确认</span>':'');
   }
   if(s==='开放申购') return '<span class="muted">不限</span>';
   return '<span class="muted">-</span>';
 }
 function fmtChangeLimit(status, limit){
-  if(status==='限大额') return limit!=null? fmtYuan(limit) : '限大额';
+  if(status==='限大额') return limit!=null? fmtYuan(limit) : '金额未披露';
   if(status==='开放申购') return '不限';
   if(status==='暂停申购') return '暂停';
+  if(status==='暂不销售') return '-';
   return status || '-';
 }
 const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
@@ -336,17 +338,17 @@ function fmtGf(i){
   if(!i || !i.gf_status) return '<span class="muted">-</span>';
   const s = i.gf_status;
   const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
-  const title = src ? src + '官网直销' : '官网直销';
+  const scope = i.gf_channel==='direct_online' ? '网上直销' : '官网公开规则（未标明销售渠道）';
+  const title = (src ? src+'官网' : '基金公司官网') + ' · ' + scope;
   if(s==='无数据') return `<span class="muted" title="${title} · 未覆盖">-</span>`;
   let txt;
-  if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (esc(i.gf_limit_raw) || '限大额');
+  if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (esc(i.gf_limit_raw) || '金额未披露');
   else if(s==='开放申购') txt = '不限';
+  else if(s==='暂停申购') txt = '暂停申购';
+  else if(s==='暂不销售') txt = '暂不销售';
   else txt = '-';
-  const emS = i.subscribe_status, emV = i.daily_limit_yuan;
-  let cls = '', desc = '';
-  if(s==='限大额' && emS==='限大额' && emV==null && i.gf_limit!=null){ cls='gf-diff'; desc='代销金额缺失'; }
-  else if(s==='限大额' && emS==='限大额' && emV!=null && i.gf_limit!=null && i.gf_limit>emV){ cls='gf-fill'; desc='官网额度更高'; }
-  else if(emS && (emS!==s || (emV!=null && i.gf_limit!=null && emV!==i.gf_limit))){ cls='gf-diff'; desc='与代销不一致'; }
+  const cls = i.comparison_kind==='same' ? 'gf-fill' : (i.comparison_kind==='neutral' ? '' : 'gf-diff');
+  const desc = i.comparison_note || '';
   const quality = i.gf_quality==='partial'?' · 金额待确认':'';
   if(cls) return `<span class="${cls}" title="${title} · ${desc}${quality}">${txt}${quality?' *':''}</span>`;
   if(s==='限大额') return `<span title="${title}${quality}">${txt}${quality?' *':''}</span>`;
@@ -355,7 +357,7 @@ function fmtGf(i){
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
 function staleMark(i){ return (i && i.is_stale) ? ` <span style="color:var(--amber);font-size:10px;font-weight:600" title="本轮未成功采集,额度可能已变更">⚠过期</span>` : ''; }
-const CHANGE_CLASS = {'暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
+const CHANGE_CLASS = {'停售':'tag-pause','恢复销售':'tag-open','暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
 function changeTag(ct){
   if(!ct) return '';
   return ` <span class="tag ${CHANGE_CLASS[ct.replace('+异常','')]||'tag-nodata'}">${ct}</span>`;
@@ -366,6 +368,7 @@ function esc(s){ return (s||'').replace(/[<>&"']/g, c=>({'<':'&lt;','>':'&gt;','
 function trendTooltipLabel(c){
   const rs=c.dataset._rawStatus&&c.dataset._rawStatus[c.dataIndex];
   if(rs==='暂停') return `${c.dataset.label}: 暂停申购`;
+  if(rs==='暂不销售') return `${c.dataset.label}: 暂不销售`;
   if(rs==='不限') return `${c.dataset.label}: 开放(不限)`;
   if(rs==='无数据') return `${c.dataset.label}: -`;
   return `${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`;
@@ -408,10 +411,11 @@ async function showDetail(code, tr){
   const em = latest.eastmoney;
   let gf = null, gfKey = null;
   for(const k in latest){ if(k!=='eastmoney'){ gf = latest[k]; gfKey = k; break; } }
-  const gfLabel = (SOURCE_NAME[gfKey]||gfKey||'') + '（直销）';
+  const gfScope = gf && gf.channel==='direct_online' ? '网上直销' : '官网公开规则';
+  const gfLabel = (SOURCE_NAME[gfKey]||gfKey||'') + '（' + gfScope + '）';
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
-     <td class="limit-val">${esc(x.daily_limit_raw|| (x.daily_limit_yuan!=null? fmtYuan(x.daily_limit_yuan):'-'))}${x.quality==='partial'?' <span class="muted">待确认</span>':''}</td>
+     <td class="limit-val">${fmtLimit(x)}</td>
      <td class="muted">${fmtTime(x.collected_at)}</td></tr>`
      : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">暂无数据</td></tr>`;
   const srcName = (s)=> SOURCE_NAME[s] || s || '';
@@ -421,7 +425,7 @@ async function showDetail(code, tr){
      <td class="limit-val">${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? fmtYuan(h.daily_limit_yuan):'-'))}</td>
      <td class="muted">${fmtTime(h.collected_at)}</td>
      <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
-  const vCls = r.verdict==='一致'?'tag-open':(r.verdict.includes('缺失')?'tag-limit':(r.verdict==='无数据'||r.verdict==='仅单源'?'tag-nodata':'tag-pause'));
+  const vCls = r.verdict_kind==='same'?'tag-open':(r.verdict_kind==='neutral'?'tag-nodata':(r.verdict_kind==='uncertain'?'tag-limit':'tag-pause'));
   const ann = r.announcement;
   const annOk = ann && /^http:\/\/eid\.csrc\.gov\.cn\/fund\//.test(ann.url||'');
   const annHtml = annOk ? `<div class="muted" style="margin-top:6px">官方公告 · ${esc(ann.announcement_date||'')} · <a href="${esc(ann.url)}" target="_blank" rel="noopener noreferrer">${esc(ann.title)}</a></div>` : '';
@@ -462,20 +466,20 @@ function renderDetailChart(history){
     const data = pts.map(h=>{
       if(!h) return null;
       if(h.daily_limit_yuan>0) return h.daily_limit_yuan;
-      if(h.daily_limit_yuan===0) return posMin; // 暂停 -> 哨兵(底部)
+      if(h.daily_limit_yuan===0 || h.subscribe_status==='暂不销售') return posMin;
       return posMax;                            // 不限 -> 哨兵(顶部)
     });
-    const rawStatus = pts.map(h=> h? (h.daily_limit_yuan===0?'暂停':(h.daily_limit_yuan==null?'不限':'限大额')) : '无数据');
+    const rawStatus = pts.map(h=> h? (h.subscribe_status==='暂不销售'?'暂不销售':(h.daily_limit_yuan===0?'暂停':(h.daily_limit_yuan==null?'不限':'限大额'))) : '无数据');
     return {
       label, data, _rawStatus: rawStatus,
       borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
       pointRadius: pts.map(h=> h&&h.is_anomaly? 6 : (h&&(h.daily_limit_yuan===0||h.daily_limit_yuan==null)? 5 : 3)),
-      pointStyle: pts.map(h=> h&&h.daily_limit_yuan===0 ? 'cross' : (h&&h.daily_limit_yuan==null ? 'rectRot' : 'circle')),
-      pointBackgroundColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&h.daily_limit_yuan===0 ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
-      pointBorderColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&h.daily_limit_yuan===0 ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
+      pointStyle: pts.map(h=> h&&(h.daily_limit_yuan===0||h.subscribe_status==='暂不销售') ? 'cross' : (h&&h.daily_limit_yuan==null ? 'rectRot' : 'circle')),
+      pointBackgroundColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&(h.daily_limit_yuan===0||h.subscribe_status==='暂不销售') ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
+      pointBorderColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&(h.daily_limit_yuan===0||h.subscribe_status==='暂不销售') ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
     };
   };
-  const datasets = [mkDataset(em,'代销(天天基金)',C.em), mkDataset(gf,'官网直销',C.gf)].filter(Boolean);
+  const datasets = [mkDataset(em,'代销(天天基金)',C.em), mkDataset(gf,'基金公司官网',C.gf)].filter(Boolean);
   detailChart = new Chart(ctx, {
     type:'line',
     data:{ labels, datasets },
@@ -515,18 +519,18 @@ async function loadTrends(){
       const data = pts.map(p=>{
         if(!p) return null;            // 无数据
         if(p.limit>0) return p.limit;  // 限大额
-        if(p.limit===0) return posMin; // 暂停 -> 哨兵(底部, 区分于不限)
+        if(p.limit===0 || p.status==='暂不销售') return posMin;
         return posMax;                 // 不限 -> 哨兵(顶部)
       });
-      const rawStatus = pts.map(p=> p? (p.limit===0?'暂停':(p.limit==null?'不限':'限大额')) : '无数据');
+      const rawStatus = pts.map(p=> p? (p.status==='暂不销售'?'暂不销售':(p.limit===0?'暂停':(p.limit==null?'不限':'限大额'))) : '无数据');
       return {
         label: `${it.code} ${it.name.slice(0,10)}`,
         data, _rawStatus: rawStatus,
         borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
         pointRadius: pts.map(p=> p&&p.limit>0 ? 3 : (p? 6 : 0)),
-        pointStyle: pts.map(p=> p&&p.limit===0 ? 'cross' : (p&&p.limit==null ? 'rectRot' : 'circle')),
-        pointBackgroundColor: pts.map(p=> p&&p.limit===0 ? C.red : (p&&p.limit==null ? C.gf : color)),
-        pointBorderColor: pts.map(p=> p&&p.limit===0 ? C.red : (p&&p.limit==null ? C.gf : color)),
+        pointStyle: pts.map(p=> p&&(p.limit===0||p.status==='暂不销售') ? 'cross' : (p&&p.limit==null ? 'rectRot' : 'circle')),
+        pointBackgroundColor: pts.map(p=> p&&(p.limit===0||p.status==='暂不销售') ? C.red : (p&&p.limit==null ? C.gf : color)),
+        pointBorderColor: pts.map(p=> p&&(p.limit===0||p.status==='暂不销售') ? C.red : (p&&p.limit==null ? C.gf : color)),
       };
     });
     if(trendChart){ trendChart.destroy(); trendChart=null; }
@@ -616,16 +620,14 @@ async function loadDashboard(){
   document.getElementById('cross-tbody').innerHTML =
     (r.cross_check||[]).map(i => {
       const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
-      const emTxt = i.em_status==='限大额' ? (i.em_limit!=null? fmtYuan(i.em_limit) : '限大额')
+      const emTxt = i.em_status==='限大额' ? (i.em_limit!=null? fmtYuan(i.em_limit) : '金额未披露')
                   : (i.em_status==='开放申购' ? '不限' : '');
-      const gfTxt = i.gf_status==='限大额' ? (i.gf_limit!=null? fmtYuan(i.gf_limit) : '限大额')
+      const gfTxt = i.gf_status==='限大额' ? (i.gf_limit!=null? fmtYuan(i.gf_limit) : '金额未披露')
                   : (i.gf_status==='开放申购' ? '不限' : '');
-      let note = '', cls = '';
-      if(i.gf_status==='无数据'){ note='官网未覆盖'; }
-      else if(i.em_status==='限大额' && i.em_limit==null && i.gf_limit!=null){ note='官网补全'; cls='gf-fill'; }
-      else if(i.em_status==='限大额' && i.em_limit!=null && i.gf_limit!=null && i.gf_limit>i.em_limit){ note='官网额度更高'; cls='gf-fill'; }
-      else { note='数值/状态差异'; cls='gf-diff'; }
-      const gfTitle = (src ? src+'官网直销' : '官网直销') + ' · ' + note;
+      const note = i.comparison_note || '来源信息不同';
+      const cls = i.comparison_kind==='same' ? 'gf-fill' : (i.comparison_kind==='neutral' ? '' : 'gf-diff');
+      const scope = i.gf_channel==='direct_online' ? '网上直销' : '公开规则（未标明销售渠道）';
+      const gfTitle = (src ? src+'官网' : '基金公司官网') + ' · ' + scope;
       const emCell = `${statusTag(i.em_status)} <span class="limit-val">${emTxt||'-'}</span>`;
       const gfCell = i.gf_status
         ? `${statusTag(i.gf_status)} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>`
@@ -637,7 +639,7 @@ async function loadDashboard(){
         <td>${emCell}</td>
         <td>${gfCell}</td>
         <td>${noteCell}</td></tr>`;
-    }).join('') || '<tr><td colspan=6 class="muted">各渠道额度一致</td></tr>';
+    }).join('') || '<tr><td colspan=6 class="muted">暂无来源差异</td></tr>';
   }catch(e){
     const fail = (id,n)=>{ const el=document.getElementById(id); if(el) el.innerHTML=`<tr><td colspan="${n}" class="muted" style="text-align:center;padding:14px;color:var(--red)">加载失败</td></tr>`; };
     fail('top-tbody',6); fail('changes-tbody',4); fail('anomaly-tbody',5); fail('cross-tbody',6);

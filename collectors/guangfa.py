@@ -1,13 +1,13 @@
-"""广发基金官网直销限额采集器。
+"""广发基金官网公开个人限额采集器。
 
-调用广发官网 fund-person-limit 接口获取个人单日申购上限，记录网上直销渠道事实。
-它与天天基金代销渠道并列保存；出现差异时不互相覆盖。
+调用广发官网 fund-person-limit 接口获取个人单日申购上限。响应不含销售渠道和
+可售标记，因此仅记录官网公开额度，不把它解释为网上直销可申购。
 
 接口返回示例:
   限大额:     {"MAX_ALLOT_BALA":"5",...}          -> 5 元
               {"MAX_ALLOT_BALA":"1,000",...}      -> 1000 元(千分位)
               {"MAX_ALLOT_BALA":"60万",...}        -> 60 万元
-  开放申购:   {"MAX_ALLOT_BALA":null,...}         -> 无单日上限
+  未披露限额: {"MAX_ALLOT_BALA":null,...}         -> 无数据，不推断开放申购
   查无:       {"ERROR":"查无信息"}                -> 无数据(新发/定开/LOF)
 """
 import os
@@ -52,10 +52,10 @@ def parse_gf_limit(data):
     返回 dict(subscribe_status, daily_limit_yuan, daily_limit_raw, raw_text)；
     data 为 None 时返回 None。
 
-    语义(与代销源对齐):
+    语义:
       daily_limit_yuan = 0   -> 暂停申购
       daily_limit_yuan = N   -> 限大额, 单日上限 N 元
-      daily_limit_yuan = None-> 开放申购(无限额) 或 无数据/未知
+      daily_limit_yuan = None-> 无数据/未知
     """
     if not data:
         return None
@@ -71,12 +71,12 @@ def parse_gf_limit(data):
 
     maxb = data.get("MAX_ALLOT_BALA")
     if maxb is None:
-        # null = 无单日上限 = 开放申购(SPEC 字段经对照不区分状态，忽略)
+        # null 只表示接口未给出上限，不能证明该渠道可售或开放申购。
         return {
-            "subscribe_status": "开放申购",
+            "subscribe_status": "无数据",
             "daily_limit_yuan": None,
             "daily_limit_raw": None,
-            "raw_text": raw_text,
+            "raw_text": raw_text + "；未披露限额，不推断可售状态",
         }
 
     s = str(maxb).strip()
@@ -118,7 +118,7 @@ def get_gf_codes():
 
 
 def collect_gf(codes=None, interval=GF_FETCH_INTERVAL, run_id=None):
-    """采集广发官网个人直销限额。返回 (success, no_data, fail)。"""
+    """采集广发官网公开个人限额。返回 (success, no_data, fail)。"""
     codes = codes if codes is not None else get_gf_codes()
     session = requests.Session()
     total = len(codes)

@@ -7,7 +7,12 @@ parse_trade_status / parse_manager 对开放/限大额/暂停三态的解析行�
 import os
 import unittest
 
-from collectors.quota import parse_trade_status, parse_manager
+from collectors.quota import (
+    apply_sale_status,
+    parse_manager,
+    parse_sale_status,
+    parse_trade_status,
+)
 from collectors.guangfa import parse_gf_limit
 from collectors.bosera import parse_bosera_desc
 from collectors.efunds import parse_efunds
@@ -43,6 +48,27 @@ class TestParseTradeStatus(unittest.TestCase):
         self.assertIsNone(parse_trade_status(""))
         self.assertIsNone(parse_trade_status(None))
 
+    def test_channel_not_on_sale_overrides_fund_rule(self):
+        rule = parse_trade_status(_load("jbgk_000041.html"))
+        parsed = apply_sale_status(rule, False)
+        self.assertEqual(parsed["subscribe_status"], "暂不销售")
+        self.assertIsNone(parsed["daily_limit_yuan"])
+        self.assertIn("基金申购规则", parsed["raw_text"])
+
+    def test_channel_on_sale_keeps_fund_rule(self):
+        rule = parse_trade_status(_load("jbgk_000041.html"))
+        parsed = apply_sale_status(rule, True)
+        self.assertEqual(parsed["subscribe_status"], "限大额")
+        self.assertEqual(parsed["daily_limit_yuan"], 10000.0)
+
+    def test_sale_flag_parser(self):
+        self.assertFalse(parse_sale_status('var fundIsSale = false;'))
+        self.assertTrue(parse_sale_status('var fundIsSale = "true";'))
+        self.assertIsNone(parse_sale_status("var fundBuyStatus = '4';"))
+        self.assertIsNone(apply_sale_status({"subscribe_status": "限大额"}, None))
+        self.assertEqual(apply_sale_status(None, False)["subscribe_status"], "暂不销售")
+        self.assertIsNone(apply_sale_status(None, True))
+
 
 class TestParseManager(unittest.TestCase):
     def test_manager_present(self):
@@ -62,7 +88,7 @@ class TestParseGfLimit(unittest.TestCase):
 
     def test_open(self):
         p = parse_gf_limit({"MAX_ALLOT_BALA": None})
-        self.assertEqual(p["subscribe_status"], "开放申购")
+        self.assertEqual(p["subscribe_status"], "无数据")
         self.assertIsNone(p["daily_limit_yuan"])
 
     def test_limited_plain(self):
@@ -89,8 +115,8 @@ class TestParseGfLimit(unittest.TestCase):
 
 class TestParseBoseraDesc(unittest.TestCase):
     def test_open_empty(self):
-        self.assertEqual(parse_bosera_desc("")["subscribe_status"], "开放申购")
-        self.assertEqual(parse_bosera_desc(" ")["subscribe_status"], "开放申购")
+        self.assertEqual(parse_bosera_desc("")["subscribe_status"], "无数据")
+        self.assertEqual(parse_bosera_desc(" ")["subscribe_status"], "无数据")
 
     def test_suspended(self):
         p = parse_bosera_desc("暂停申购")

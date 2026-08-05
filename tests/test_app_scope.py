@@ -53,6 +53,34 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertEqual(dashboard["top_buyable"][0]["code"], "000001")
         self.assertEqual(trends, {"items": []})
 
+    def test_comparison_does_not_treat_official_limit_as_distributor_fill(self):
+        save_observation(
+            "000001", "guangfa",
+            {"subscribe_status": "限大额", "daily_limit_yuan": 100,
+             "daily_limit_raw": "100元", "raw_text": "MAX_ALLOT_BALA=100"},
+        )
+        result = app.list_qdii(q="000001", status="", share_class="",
+                               sort="code_asc", limit=10)
+        item = result["items"][0]
+        self.assertEqual(item["gf_channel"], "official_public")
+        self.assertIn("渠道/口径可能不同", item["comparison_note"])
+        self.assertNotIn("补全", item["comparison_note"])
+
+    def test_not_on_sale_comparison_marks_official_sale_status_unknown(self):
+        save_observation(
+            "000001", "eastmoney",
+            {"subscribe_status": "暂不销售", "daily_limit_yuan": None,
+             "daily_limit_raw": None, "raw_text": "fundIsSale=false"},
+        )
+        save_observation(
+            "000001", "guangfa",
+            {"subscribe_status": "限大额", "daily_limit_yuan": 100,
+             "daily_limit_raw": "100元", "raw_text": "MAX_ALLOT_BALA=100"},
+        )
+        result = app.compare_sources("000001")
+        self.assertEqual(result["latest"]["eastmoney"]["subscribe_status"], "暂不销售")
+        self.assertIn("未标明销售渠道", result["verdict"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -78,7 +78,7 @@ def job_quota():
 
 
 def job_quota_gf():
-    """广发官网个人直销限额采集。"""
+    """广发官网公开个人限额采集。"""
     if not is_trade_time():
         log.info("非交易时段, 跳过广发限额采集")
         return
@@ -88,7 +88,7 @@ def job_quota_gf():
 
 
 def job_quota_bosera():
-    """博时官网个人直销限额采集(批量列表模式)。"""
+    """博时官网公开限额采集(批量列表模式)。"""
     if not is_trade_time():
         log.info("非交易时段, 跳过博时限额采集")
         return
@@ -132,9 +132,9 @@ def start_scheduler():
     sched.add_job(job_fund_list, CronTrigger(day_of_week="mon-fri", hour=9, minute=30))
     # 交易时段 10:00-15:00 每小时第5分钟采集限额
     sched.add_job(job_quota, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=5))
-    # 广发官网直销限额：交易时段每小时第35分钟，与代销源错开。
+    # 广发官网公开限额：交易时段每小时第35分钟，与代销源错开。
     sched.add_job(job_quota_gf, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=35))
-    # 博时官网直销限额(批量)：交易时段每小时第40分钟。
+    # 博时官网公开限额(批量)：交易时段每小时第40分钟。
     sched.add_job(job_quota_bosera, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=40))
     # 易方达官网直销限额(两步式)：交易时段每小时第45分钟。
     sched.add_job(job_quota_efunds, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=45))
@@ -204,7 +204,7 @@ if __name__ == "__main__":
     p.add_argument("cmd", choices=["serve", "quota", "gfquota", "boseraquota", "efundsquota",
                                    "fundlist", "announcements", "maintenance"],
                    nargs="?", default="serve",
-                   help="serve=启动定时; quota=代销; gfquota/boseraquota/efundsquota=官网直销; fundlist=更新清单; announcements=官方公告; maintenance=历史清理")
+                   help="serve=启动定时; quota=代销; gfquota/boseraquota=官网公开限额; efundsquota=官网直销; fundlist=更新清单; announcements=官方公告; maintenance=历史清理")
     p.add_argument("--limit", type=int, help="quota/gfquota/announcements 时仅处理前 N 只")
     args = p.parse_args()
 

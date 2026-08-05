@@ -28,14 +28,14 @@ CREATE TABLE IF NOT EXISTS quota_snapshots (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     fund_code         TEXT NOT NULL,       -- 基金代码
     source            TEXT NOT NULL,       -- 数据源: eastmoney / 官网等
-    subscribe_status  TEXT,                -- 申购状态: 开放申购/限大额/暂停申购/无数据
+    subscribe_status  TEXT,                -- 申购状态: 开放/限大额/暂停/暂不销售/无数据
     daily_limit_yuan  REAL,                -- 单日限额(元); 0=暂停申购, NULL=开放无限额或未知
     daily_limit_raw   TEXT,                -- 限额原始文本, 如 "5元"/"100万元"
     raw_text          TEXT,                -- 交易状态整段原文, 便于追溯纠错
     collected_at      TEXT NOT NULL,       -- 采集时间(ISO)
     is_anomaly        INTEGER DEFAULT 0,   -- 异常标记: 限额突变待复核
     run_id            INTEGER,             -- 所属采集批次
-    channel           TEXT,                -- 渠道: distributor/direct-online 等
+    channel           TEXT,                -- 渠道: distributor/direct_online/official_public
     investor_type     TEXT DEFAULT 'individual',
     operation         TEXT DEFAULT 'subscription',
     observed_at       TEXT,                -- 单只基金实际观测时间
@@ -153,6 +153,31 @@ def _migrate(conn):
     conn.execute("UPDATE funds SET last_seen_at=updated_at WHERE last_seen_at IS NULL")
     conn.execute("UPDATE quota_snapshots SET channel=CASE WHEN source='eastmoney' "
                  "THEN 'distributor' ELSE 'direct_online' END WHERE channel IS NULL")
+    # 广发/博时来源只公开额度字段，响应没有渠道和可售标记；纠正旧版本将其
+    # 误标为网上直销的记录。空限额字段也不能据此推断为“开放申购”。
+    conn.execute(
+        "DELETE FROM quota_current WHERE source IN ('guangfa','bosera') "
+        "AND channel='direct_online' AND EXISTS (SELECT 1 FROM quota_current q2 "
+        "WHERE q2.fund_code=quota_current.fund_code AND q2.source=quota_current.source "
+        "AND q2.channel='official_public' AND q2.investor_type=quota_current.investor_type "
+        "AND q2.operation=quota_current.operation)"
+    )
+    conn.execute(
+        "UPDATE quota_current SET channel='official_public' "
+        "WHERE source IN ('guangfa','bosera') AND channel='direct_online'"
+    )
+    conn.execute(
+        "UPDATE quota_snapshots SET channel='official_public' "
+        "WHERE source IN ('guangfa','bosera') AND channel='direct_online'"
+    )
+    conn.execute(
+        "UPDATE quota_snapshots SET subscribe_status='无数据',quality='no_data' "
+        "WHERE source IN ('guangfa','bosera') AND subscribe_status='开放申购'"
+    )
+    conn.execute(
+        "DELETE FROM quota_current "
+        "WHERE source IN ('guangfa','bosera') AND subscribe_status='开放申购'"
+    )
     conn.execute("UPDATE quota_snapshots SET observed_at=collected_at WHERE observed_at IS NULL")
     conn.execute("UPDATE quota_snapshots SET quality=CASE "
                  "WHEN subscribe_status='无数据' THEN 'no_data' "

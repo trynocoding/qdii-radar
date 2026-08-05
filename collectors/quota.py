@@ -1,4 +1,4 @@
-"""限额采集器：抓取天天基金 jbgk 页，解析申购状态与单日限额"""
+"""天天基金采集器：组合产品页渠道可售状态与 F10 申购规则。"""
 import os
 import re
 import sys
@@ -10,7 +10,8 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (  # noqa: E402
-    JBGK_URL, QUOTA_FETCH_INTERVAL, SOURCE_EASTMONEY, UNIT_MULTIPLIER,
+    FUND_PAGE_URL, JBGK_URL, QUOTA_FETCH_INTERVAL, SOURCE_EASTMONEY,
+    UNIT_MULTIPLIER,
 )
 from db import get_conn  # noqa: E402
 from collectors.http_utils import http_get  # noqa: E402
@@ -33,6 +34,53 @@ def fetch_html(code, session=None):
         return None
     r.encoding = r.apparent_encoding or "utf-8"
     return r.text
+
+
+def fetch_fund_page(code, session=None):
+    """抓取天天基金产品页；该页的 fundIsSale 表示该渠道是否销售。"""
+    r = http_get(FUND_PAGE_URL.format(code=code), session=session)
+    if r is None:
+        return None
+    r.encoding = r.apparent_encoding or "utf-8"
+    return r.text
+
+
+def parse_sale_status(html):
+    """解析天天基金渠道可售标记，返回 ``True``/``False``/``None``。"""
+    if not html:
+        return None
+    match = re.search(
+        r"\bfundIsSale\s*=\s*['\"]?(true|false)['\"]?\s*;?",
+        html,
+        re.I,
+    )
+    if not match:
+        return None
+    return match.group(1).lower() == "true"
+
+
+def apply_sale_status(parsed, is_sale):
+    """把基金层申购规则与天天基金渠道可售状态合并。
+
+    F10 的“限大额/暂停申购”是规则字段，不足以证明天天基金正在销售；
+    渠道标记缺失时返回 None，避免把规则误显示成代销可售状态。
+    """
+    if is_sale is None:
+        return None
+    if not is_sale:
+        rule_text = (parsed or {}).get("raw_text") or "未获取"
+        return {
+            "subscribe_status": "暂不销售",
+            "daily_limit_yuan": None,
+            "daily_limit_raw": None,
+            "raw_text": f"天天基金产品页 fundIsSale=false；基金申购规则：{rule_text}",
+        }
+    if parsed is None:
+        return None
+    result = dict(parsed)
+    rule_text = parsed.get("raw_text") or "-"
+    result["raw_text"] = f"天天基金产品页 fundIsSale=true；基金申购规则：{rule_text}"
+    return result
 
 
 def parse_trade_status(html):
@@ -130,10 +178,12 @@ def collect_quota(codes, source=SOURCE_EASTMONEY, interval=QUOTA_FETCH_INTERVAL,
     success = no_data = fail = 0
     for i, code in enumerate(codes, 1):
         html = fetch_html(code, session)
-        parsed = parse_trade_status(html) if html else None
+        sale_html = fetch_fund_page(code, session)
+        rule = parse_trade_status(html) if html else None
+        parsed = apply_sale_status(rule, parse_sale_status(sale_html))
         if parsed is None:
             fail += 1
-            log.warning("解析失败 %s", code)
+            log.warning("规则或渠道可售状态解析失败 %s", code)
         else:
             manager = parse_manager(html)
             outcome = save_observation(code, source, parsed, run_id=run_id)

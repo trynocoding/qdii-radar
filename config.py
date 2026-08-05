@@ -10,17 +10,18 @@ DB_PATH = Path(os.getenv("QDII_DB_PATH", DATA_DIR / "qdii-radar.db"))
 # ---- 数据源：天天基金(代销) ----
 FUNDCODE_URL = "https://fund.eastmoney.com/js/fundcode_search.js"
 JBGK_URL = "https://fundf10.eastmoney.com/jbgk_{code}.html"
+FUND_PAGE_URL = "https://fund.eastmoney.com/{code}.html"
 SOURCE_EASTMONEY = "eastmoney"
 
 # ---- 数据源：广发基金官网(直销) ----
-# 官网直销限额接口，返回 JSON {"MAX_ALLOT_BALA":"5",...}，与代销执行同一限购公告，
-# 记录官网个人直销渠道，与天天基金代销渠道并列展示。
+# 官网公开的个人限额接口，返回 JSON {"MAX_ALLOT_BALA":"5",...}。
+# 响应未携带销售渠道/可售状态，因此只作为官网限额信息，不据此推断直销在售。
 GF_LIMIT_URL = "https://www.gffunds.com.cn/api/v1/funds/fund-person-limit.shtml?fundcode={code}"
 SOURCE_GUANGFA = "guangfa"
 
 # ---- 数据源：博时基金官网(直销, 批量列表模式) ----
-# 列表页内嵌 window.fundListJson 全量数组(含 limitLargeDesc 限额字段)，一次请求批量获取，
-# 本地过滤博时旗下 QDII。比逐只接口更高效。
+# 列表页内嵌 window.fundListJson 全量数组(含 limitLargeDesc 限额字段)，一次请求批量获取。
+# 字段未标明销售渠道，因此只作为官网公开限额信息。
 BOSERA_LIST_URL = "https://www.bosera.com/fund/index.html"
 SOURCE_BOSERA = "bosera"
 
@@ -43,12 +44,12 @@ SOURCE_CSRC_EID = "csrc_eid"
 # 官网源为基金管理人直销渠道。二者是不同业务事实,非互验关系。
 SOURCE_DISPLAY = {
     SOURCE_EASTMONEY: "天天基金(代销)",
-    SOURCE_GUANGFA: "广发官网(直销)",
-    SOURCE_BOSERA: "博时官网(直销)",
+    SOURCE_GUANGFA: "广发官网(公开规则)",
+    SOURCE_BOSERA: "博时官网(公开规则)",
     SOURCE_EFUNDS: "易方达官网(直销)",
 }
 
-# 基金管理人(公司简称, 来自 jbgk 页"基金管理人"字段) -> 官网直销数据源
+# 基金管理人(公司简称, 来自 jbgk 页"基金管理人"字段) -> 基金公司官网数据源
 # 用于官网采集器按管理人精确筛选旗下基金, 替代 name LIKE 前缀匹配
 MANAGER_TO_SOURCE = {
     "广发基金": SOURCE_GUANGFA,

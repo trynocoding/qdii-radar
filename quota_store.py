@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from db import get_conn
 
 BJT = timezone(timedelta(hours=8))
-VALID_STATUSES = {"开放申购", "限大额", "暂停申购", "无数据", "未知"}
+VALID_STATUSES = {"开放申购", "限大额", "暂停申购", "暂不销售", "无数据", "未知"}
 
 
 def now_bjt():
@@ -13,7 +13,12 @@ def now_bjt():
 
 
 def source_channel(source):
-    return "distributor" if source == "eastmoney" else "direct_online"
+    if source == "eastmoney":
+        return "distributor"
+    if source == "yifangda":
+        return "direct_online"
+    # 广发个人限额接口和博时列表限额字段均未返回具体销售渠道。
+    return "official_public"
 
 
 def start_run(task, source, total):
