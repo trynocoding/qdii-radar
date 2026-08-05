@@ -226,13 +226,24 @@ def _announcement_join(alias="oa"):
     )
 
 
-def _change_type(cur_status, prev_status, is_anomaly=0):
+def _has_channel_sale_evidence(raw_text):
+    """是否已取得天天基金产品页的渠道可售标记。"""
+    text = raw_text or ""
+    return ("fundIsSale=" in text
+            or "天天基金渠道可售：" in text)
+
+
+def _change_type(cur_status, prev_status, is_anomaly=0,
+                 cur_raw_text=None, prev_raw_text=None):
     """根据前后申购状态判定变化类型(用于近期变化看板分类着色)。
 
-    返回: 停售 / 恢复销售 / 暂停 / 恢复 / 限额调整 / 状态切换 / 变化；
-    is_anomaly 时追加"+异常"。
+    旧快照只有 F10 基金规则；新快照首次加入产品页渠道可售标记时，属于
+    “首次确认渠道状态”，不能误称为刚刚发生的停售。
     """
-    if cur_status == "暂不销售" and prev_status != "暂不销售":
+    if (_has_channel_sale_evidence(cur_raw_text)
+            and not _has_channel_sale_evidence(prev_raw_text)):
+        ct = "首次确认渠道状态"
+    elif cur_status == "暂不销售" and prev_status != "暂不销售":
         ct = "停售"
     elif prev_status == "暂不销售" and cur_status != "暂不销售":
         ct = "恢复销售"
@@ -426,6 +437,7 @@ def dashboard():
             f"SELECT f.code, f.name, f.share_class, "
             "cur.subscribe_status AS cur_status, cur.daily_limit_yuan AS cur_limit, "
             "prev.subscribe_status AS prev_status, prev.daily_limit_yuan AS prev_limit, "
+            "cur.raw_text AS cur_raw_text, prev.raw_text AS prev_raw_text, "
             "cur.daily_limit_raw AS cur_limit_raw, cur.is_anomaly AS cur_anomaly, "
             "cur.collected_at "
             "FROM funds f "
@@ -470,7 +482,10 @@ def dashboard():
     for r in changes:
         d = dict(r)
         d["change_type"] = _change_type(
-            d.get("cur_status"), d.get("prev_status"), d.get("cur_anomaly"))
+            d.get("cur_status"), d.get("prev_status"), d.get("cur_anomaly"),
+            d.get("cur_raw_text"), d.get("prev_raw_text"))
+        d.pop("cur_raw_text", None)
+        d.pop("prev_raw_text", None)
         recent_changes.append(d)
     cross_check = []
     for r in cross:

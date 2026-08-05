@@ -81,6 +81,35 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertEqual(result["latest"]["eastmoney"]["subscribe_status"], "暂不销售")
         self.assertIn("未标明销售渠道", result["verdict"])
 
+    def test_first_channel_sale_evidence_is_not_labelled_as_new_stop_sale(self):
+        self.assertEqual(
+            app._change_type(
+                "暂不销售", "限大额", 0,
+                "天天基金产品页 fundIsSale=false；基金申购规则：限大额",
+                "交易状态：限大额",
+            ),
+            "首次确认渠道状态",
+        )
+        # 兼容本次迁移运行时已经写入数据库的早期中文证据格式。
+        self.assertEqual(
+            app._change_type(
+                "暂不销售", "开放申购", 0,
+                "天天基金渠道可售：否；基金申购规则：开放申购",
+                "交易状态：开放申购",
+            ),
+            "首次确认渠道状态",
+        )
+
+    def test_stop_sale_requires_two_comparable_channel_observations(self):
+        self.assertEqual(
+            app._change_type(
+                "暂不销售", "开放申购", 0,
+                "天天基金产品页 fundIsSale=false",
+                "天天基金产品页 fundIsSale=true；基金申购规则：开放申购",
+            ),
+            "停售",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
