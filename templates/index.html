@@ -485,7 +485,7 @@ function observationTag(status, limit){
   else label = status==='未知' ? '状态未知' : (status || '暂无有效数据');
   return `<span class="tag ${cls}">${esc(label)}</span>`;
 }
-const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', huaan:'华安', yifangda:'易方达', jianxin:'建信', zhaoshang:'招商', morgan:'摩根', wanjia:'万家', huitianfu:'汇添富', baoying:'宝盈', dacheng:'大成', huatai:'华泰柏瑞', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
+const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', huaan:'华安', yifangda:'易方达', jianxin:'建信', zhaoshang:'招商', morgan:'摩根', wanjia:'万家', huitianfu:'汇添富', baoying:'宝盈', dacheng:'大成', huatai:'华泰柏瑞', tianhong:'天弘', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
 function officialScopeLabel(scope){
   if(scope==='direct_online') return '网上直销';
   if(scope==='direct') return '基金公司直销';

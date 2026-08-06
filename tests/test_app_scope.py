@@ -271,6 +271,26 @@ class TestAppScope(TemporaryDatabaseCase):
             "conflict",
         )
 
+    def test_suspended_status_comparison_ignores_non_applicable_amount(self):
+        self.assertEqual(
+            app._comparison_note(
+                "暂停申购", 0, "暂停申购", None, "guotai", "all_channels"
+            ),
+            ("全渠道规则与天天基金一致", "same"),
+        )
+        self.assertEqual(
+            app._comparison_note(
+                "暂停申购", 0, "暂停申购", None, "bosera", "direct"
+            )[1],
+            "channel_consistent",
+        )
+        self.assertEqual(
+            app._comparison_note(
+                "暂不销售", None, "暂停申购", None, "tianhong", "all_channels"
+            ),
+            ("天天基金渠道不代销；官方全渠道申购规则独立记录", "channel_difference"),
+        )
+
     def test_not_on_sale_comparison_marks_official_sale_status_unknown(self):
         save_observation(
             "000001", "eastmoney", observation("暂不销售", raw="fundIsSale=false"),

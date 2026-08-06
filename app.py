@@ -641,20 +641,30 @@ def _comparison_note(em_status, em_limit, official_status, official_limit,
     if not em_status or not official_status:
         return "仅单一来源", "neutral"
 
+    if em_status == "暂不销售":
+        if official_channel == "all_channels":
+            return "天天基金渠道不代销；官方全渠道申购规则独立记录", "channel_difference"
+        is_direct = (official_channel in {"direct_online", "direct"}
+                     or official_source == SOURCE_EFUNDS)
+        if is_direct:
+            return "天天基金渠道不代销；网上直销规则独立适用", "channel_difference"
+        return "天天基金渠道不代销；官网规则渠道口径未标明", "scope_uncertain"
+
     if official_channel == "all_channels":
-        same = em_status == official_status and em_limit == official_limit
+        same = (
+            em_status == official_status == "暂停申购"
+            or (em_status == official_status and em_limit == official_limit)
+        )
         if same:
             return "全渠道规则与天天基金一致", "same"
         return "全渠道规则与天天基金展示不一致", "conflict"
 
     is_direct = (official_channel in {"direct_online", "direct"}
                  or official_source == SOURCE_EFUNDS)
-    if em_status == "暂不销售":
-        if is_direct:
-            return "天天基金渠道不代销；网上直销规则独立适用", "channel_difference"
-        return "天天基金渠道不代销；官网规则渠道口径未标明", "scope_uncertain"
-
-    same = em_status == official_status and em_limit == official_limit
+    same = (
+        em_status == official_status == "暂停申购"
+        or (em_status == official_status and em_limit == official_limit)
+    )
     if is_direct:
         if same:
             return "代销与网上直销数值一致，但渠道独立", "channel_consistent"

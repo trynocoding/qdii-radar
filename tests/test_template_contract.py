@@ -138,6 +138,7 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("huaan:'华安'", TEMPLATE)
         self.assertIn("huitianfu:'汇添富'", TEMPLATE)
         self.assertIn("huatai:'华泰柏瑞'", TEMPLATE)
+        self.assertIn("tianhong:'天弘'", TEMPLATE)
 
     def test_main_table_combines_tiantian_purchase_and_sale_state(self):
         self.assertIn("<th>天天状态</th><th>天天限额</th>", TEMPLATE)

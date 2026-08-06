@@ -1,8 +1,8 @@
 """从官方公告 PDF 提取份额级申购限额规则。
 
 公告元数据只证明“存在一份公告”；本模块只有在正文同时给出目标份额代码、
-人民币金额、生效日期和适用口径时才生成结构化规则。每个管理人和渠道范围只
-处理最新公告，避免重复抓取已经被后续规则替代的历史文件。
+生效日期、适用口径，以及明确金额或暂停状态时才生成结构化规则。每个产品解析器
+和渠道范围只处理最新公告，避免重复抓取已经被后续规则替代的历史文件。
 """
 import io
 import logging
@@ -14,16 +14,17 @@ from pypdf.errors import PdfReadError
 
 from collectors.http_utils import http_get
 from config import (
-    SOURCE_BAOYING, SOURCE_DACHENG, SOURCE_GUANGFA, SOURCE_HUAAN,
-    SOURCE_HUATAI, SOURCE_HUAXIA, SOURCE_HUITIANFU, SOURCE_JIANXIN,
-    SOURCE_MORGAN, SOURCE_WANJIA, SOURCE_ZHAOSHANG,
+    SOURCE_BAOYING, SOURCE_BOSERA, SOURCE_DACHENG, SOURCE_GUANGFA,
+    SOURCE_GUOTAI, SOURCE_HUAAN, SOURCE_HUATAI, SOURCE_HUAXIA,
+    SOURCE_HUITIANFU, SOURCE_JIANXIN, SOURCE_MORGAN, SOURCE_TIANHONG,
+    SOURCE_WANJIA, SOURCE_ZHAOSHANG,
 )
 from db import get_conn
 from quota_store import now_bjt
 
 log = logging.getLogger(__name__)
 
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 _JIANXIN_TITLE_RE = re.compile(
     r"建信纳斯达克\s*100.*(?:暂停大额申购|恢复申购.*暂停大额申购)"
 )
@@ -59,8 +60,33 @@ _DACHENG_TITLE_RE = re.compile(
 _HUATAI_TITLE_RE = re.compile(
     r"华泰柏瑞纳斯达克\s*100.*调整大额申购"
 )
+_HUAXIA_SP500_TITLE_RE = re.compile(
+    r"(?:直销电子交易平台|直销机构).*华夏标普\s*500.*人民币申购业务上限"
+    r"|华夏标普\s*500.*(?:直销电子交易平台|直销机构).*申购业务上限"
+)
+_MORGAN_SP500_TITLE_RE = re.compile(
+    r"摩根标普\s*500.*调整(?:直销渠道)?大额申购.*限制金额"
+)
+_BOSERA_SP500_E_TITLE_RE = re.compile(
+    r"博时标普\s*500.*E类份额调整大额申购"
+)
+_BOSERA_SP500_AC_SUSPEND_TITLE_RE = re.compile(
+    r"博时标普\s*500.*A、?C两类份额暂停申购"
+)
+_DACHENG_SP500_TITLE_RE = re.compile(
+    r"大成标普\s*500等权重.*调整大额申购"
+)
+_TIANHONG_SP500_SUSPEND_TITLE_RE = re.compile(
+    r"天弘标普\s*500.*暂停申购及定期定额投资业务"
+)
+_GUOTAI_SP500_SUSPEND_TITLE_RE = re.compile(
+    r"国泰标普\s*500.*暂停申购、定期定额投资业务"
+)
 _EFFECTIVE_RE = re.compile(
     r"(?:自\s*)?(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*起"
+)
+_SUSPEND_START_RE = re.compile(
+    r"暂停申购(?:业务)?起始日\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日"
 )
 _RMB_RULE_RE = re.compile(
     r"人民币份额\s*[（(]\s*基金代码[:：]\s*(?P<codes>.*?)"
@@ -102,6 +128,10 @@ _DACHENG_DIRECT_AMOUNT_RE = re.compile(
 _HUATAI_AMOUNT_RE = re.compile(
     r"业务限制金额由[\d,.]+元调整为(?P<amount>[\d,]+(?:\.\d+)?)元"
 )
+_BOSERA_SP500_E_DIRECT_AMOUNT_RE = re.compile(
+    r"通过本公司直销渠道申购本基金E类人民币份额.*?累计金额应不超过"
+    r"(?P<amount>[\d,]+(?:\.\d+)?)元"
+)
 
 
 def _normalized_title(title):
@@ -137,6 +167,21 @@ def _title_spec(title):
         return "dacheng_direct", SOURCE_DACHENG, "direct"
     if _HUATAI_TITLE_RE.search(normalized):
         return "huatai", SOURCE_HUATAI, "all_channels"
+    if _HUAXIA_SP500_TITLE_RE.search(normalized):
+        return "huaxia_sp500", SOURCE_HUAXIA, "direct_online"
+    if _MORGAN_SP500_TITLE_RE.search(normalized):
+        scope = "direct" if "直销渠道" in normalized else "all_channels"
+        return "morgan_sp500", SOURCE_MORGAN, scope
+    if _BOSERA_SP500_E_TITLE_RE.search(normalized):
+        return "bosera_sp500_e", SOURCE_BOSERA, "direct"
+    if _BOSERA_SP500_AC_SUSPEND_TITLE_RE.search(normalized):
+        return "bosera_sp500_ac_suspended", SOURCE_BOSERA, "all_channels"
+    if _DACHENG_SP500_TITLE_RE.search(normalized):
+        return "dacheng_sp500_direct", SOURCE_DACHENG, "direct"
+    if _TIANHONG_SP500_SUSPEND_TITLE_RE.search(normalized):
+        return "tianhong_sp500_suspended", SOURCE_TIANHONG, "all_channels"
+    if _GUOTAI_SP500_SUSPEND_TITLE_RE.search(normalized):
+        return "guotai_sp500_suspended", SOURCE_GUOTAI, "all_channels"
     return None
 
 
@@ -157,9 +202,14 @@ def _iso_date(match):
     return f"{int(match.group(1)):04d}-{int(match.group(2)):02d}-{int(match.group(3)):02d}"
 
 
+def _effective_match(compact):
+    return _EFFECTIVE_RE.search(compact) or _SUSPEND_START_RE.search(compact)
+
+
 def _rules(codes, *, manager, source, channel_scope, scope_note, amount_yuan,
            raw_amount, effective_at, announced_at, title, evidence_url,
-           rule_text, aggregation="single_account_cumulative"):
+           rule_text, aggregation="single_account_cumulative",
+           purchase_status="purchasable", limit_state="known_amount"):
     return [
         {
             "fund_code": code,
@@ -171,8 +221,8 @@ def _rules(codes, *, manager, source, channel_scope, scope_note, amount_yuan,
             "operation": "subscription",
             "limit_period": "daily",
             "aggregation": aggregation,
-            "purchase_status": "purchasable",
-            "limit_state": "known_amount",
+            "purchase_status": purchase_status,
+            "limit_state": limit_state,
             "daily_limit_yuan": amount_yuan,
             "daily_limit_raw": raw_amount,
             "effective_at": effective_at,
@@ -192,7 +242,7 @@ def _expected_codes(compact, codes):
 
 
 def _parse_jianxin(title, compact, evidence_url, announced_at, channel_scope):
-    effective_match = _EFFECTIVE_RE.search(compact)
+    effective_match = _effective_match(compact)
     clause_match = _RMB_RULE_RE.search(compact)
     if not effective_match or not clause_match:
         return []
@@ -222,7 +272,7 @@ def _parse_jianxin(title, compact, evidence_url, announced_at, channel_scope):
 def _parse_fixed_codes(title, compact, evidence_url, announced_at, *, codes,
                        manager, source, channel_scope, scope_note, amount_re,
                        aggregation="single_account_cumulative"):
-    effective_match = _EFFECTIVE_RE.search(compact)
+    effective_match = _effective_match(compact)
     amount_match = amount_re.search(compact)
     applicable_codes = _expected_codes(compact, codes)
     if not effective_match or not amount_match or not applicable_codes:
@@ -236,6 +286,22 @@ def _parse_fixed_codes(title, compact, evidence_url, announced_at, *, codes,
         effective_at=_iso_date(effective_match), announced_at=announced_at,
         title=title, evidence_url=evidence_url,
         rule_text=amount_match.group(0), aggregation=aggregation,
+    )
+
+
+def _parse_suspended_codes(title, compact, evidence_url, announced_at, *, codes,
+                           manager, source, channel_scope, scope_note):
+    effective_match = _effective_match(compact)
+    applicable_codes = _expected_codes(compact, codes)
+    if not effective_match or not applicable_codes:
+        return []
+    return _rules(
+        applicable_codes, manager=manager, source=source,
+        channel_scope=channel_scope, scope_note=scope_note,
+        amount_yuan=None, raw_amount=None, effective_at=_iso_date(effective_match),
+        announced_at=announced_at, title=title, evidence_url=evidence_url,
+        rule_text=compact[:1000], purchase_status="suspended",
+        limit_state="not_applicable",
     )
 
 
@@ -257,6 +323,13 @@ def parse_supported_rules(title, text, evidence_url, announced_at=None):
             channel_scope=channel_scope, scope_note="华夏基金直销电子交易平台",
             amount_re=_HUAXIA_AMOUNT_RE,
         )
+    if parser == "huaxia_sp500":
+        return _parse_fixed_codes(
+            title, compact, evidence_url, announced_at,
+            codes=("018064", "018065"), manager="华夏基金", source=source,
+            channel_scope=channel_scope, scope_note="华夏基金直销电子交易平台",
+            amount_re=_HUAXIA_AMOUNT_RE,
+        )
     if parser == "zhaoshang":
         return _parse_fixed_codes(
             title, compact, evidence_url, announced_at,
@@ -267,6 +340,12 @@ def parse_supported_rules(title, text, evidence_url, announced_at=None):
     specs = {
         "morgan": (
             ("019172", "019173"), "摩根基金(中国)",
+            "摩根基金直销渠道（直销柜台、网上交易、APP、微信公众号）"
+            if channel_scope == "direct" else "摩根基金全渠道规则",
+            _MORGAN_AMOUNT_RE, "single_account_cumulative",
+        ),
+        "morgan_sp500": (
+            ("017641", "019305"), "摩根基金(中国)",
             "摩根基金直销渠道（直销柜台、网上交易、APP、微信公众号）"
             if channel_scope == "direct" else "摩根基金全渠道规则",
             _MORGAN_AMOUNT_RE, "single_account_cumulative",
@@ -300,12 +379,39 @@ def parse_supported_rules(title, text, evidence_url, announced_at=None):
             ("000834", "008971"), "大成基金", "大成基金直销渠道",
             _DACHENG_DIRECT_AMOUNT_RE, "single_account_cumulative",
         ),
+        "dacheng_sp500_direct": (
+            ("096001", "008401"), "大成基金", "大成基金直销渠道",
+            _DACHENG_DIRECT_AMOUNT_RE, "single_account_cumulative",
+        ),
+        "bosera_sp500_e": (
+            ("018738",), "博时基金", "博时基金直销渠道",
+            _BOSERA_SP500_E_DIRECT_AMOUNT_RE, "single_account_cumulative",
+        ),
         "huatai": (
             ("019524", "019525", "022664"), "华泰柏瑞基金",
             "华泰柏瑞基金全渠道规则；A、C、I份额合并计算",
             _HUATAI_AMOUNT_RE, "single_account_share_classes_combined",
         ),
     }
+    suspended_specs = {
+        "bosera_sp500_ac_suspended": (
+            ("050025", "006075"), "博时基金", "博时基金全渠道暂停申购",
+        ),
+        "tianhong_sp500_suspended": (
+            ("007721", "007722", "022523"), "天弘基金",
+            "天弘基金全渠道暂停申购",
+        ),
+        "guotai_sp500_suspended": (
+            ("017028", "017030"), "国泰基金", "国泰基金全渠道暂停申购",
+        ),
+    }
+    if parser in suspended_specs:
+        codes, manager, scope_note = suspended_specs[parser]
+        return _parse_suspended_codes(
+            title, compact, evidence_url, announced_at, codes=codes,
+            manager=manager, source=source, channel_scope=channel_scope,
+            scope_note=scope_note,
+        )
     codes, manager, scope_note, amount_re, aggregation = specs[parser]
     return _parse_fixed_codes(
         title, compact, evidence_url, announced_at, codes=codes,

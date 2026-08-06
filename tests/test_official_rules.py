@@ -189,6 +189,80 @@ class TestOfficialRuleParser(unittest.TestCase):
                         {case["aggregation"]},
                     )
 
+    def test_current_sp500_amount_rules(self):
+        cases = [
+            {
+                "title": "关于在基金管理人直销电子交易平台调整华夏标普500交易型开放式指数证券投资基金发起式联接基金（QDII）人民币申购业务上限的公告",
+                "text": "自2026年8月3日起，代码018064、018065的金额各类别均应不超过人民币100元。",
+                "codes": {"018064", "018065"}, "amount": 100,
+                "scope": "direct_online", "effective": "2026-08-03",
+            },
+            {
+                "title": "摩根标普500指数型发起式证券投资基金(QDII)调整直销渠道大额申购、定期定额投资及转换转入业务限制金额的公告",
+                "text": "代码017641、019305。自2026年7月10日起，本基金直销渠道投资者单个基金账户单个人民币份额类别的单日申购金额累计限额为300.00元。",
+                "codes": {"017641", "019305"}, "amount": 300,
+                "scope": "direct", "effective": "2026-07-10",
+            },
+            {
+                "title": "摩根标普500指数型发起式证券投资基金(QDII)调整大额申购、定期定额投资及转换转入业务限制金额的公告",
+                "text": "代码017641、019305。自2026年7月27日起，本基金投资者单个基金账户单个人民币份额类别的单日申购金额累计限额为10.00元。",
+                "codes": {"017641", "019305"}, "amount": 10,
+                "scope": "all_channels", "effective": "2026-07-27",
+            },
+            {
+                "title": "博时标普500交易型开放式指数证券投资基金联接基金E类份额调整大额申购、转换转入、定期定额投资业务公告",
+                "text": "代码018738。2026年7月15日起，投资人通过本公司直销渠道申购本基金E类人民币份额单日每个基金账户累计金额应不超过100元。",
+                "codes": {"018738"}, "amount": 100,
+                "scope": "direct", "effective": "2026-07-15",
+            },
+            {
+                "title": "关于大成标普500等权重指数证券投资基金调整大额申购（含定期定额申购）的公告",
+                "text": "代码096001、008401。2026年06月04日起，投资人通过本公司直销渠道申购A类或C类份额单日累计金额应不超过100元人民币。",
+                "codes": {"096001", "008401"}, "amount": 100,
+                "scope": "direct", "effective": "2026-06-04",
+            },
+        ]
+        for case in cases:
+            with self.subTest(title=case["title"][:14]):
+                rules = official_rules.parse_supported_rules(
+                    case["title"], case["text"],
+                    "http://eid.csrc.gov.cn/fund/sp500", "2026-08-01",
+                )
+                self.assertEqual({rule["fund_code"] for rule in rules}, case["codes"])
+                self.assertEqual({rule["daily_limit_yuan"] for rule in rules}, {case["amount"]})
+                self.assertEqual({rule["channel_scope"] for rule in rules}, {case["scope"]})
+                self.assertEqual({rule["effective_at"] for rule in rules}, {case["effective"]})
+                self.assertEqual({rule["purchase_status"] for rule in rules}, {"purchasable"})
+
+    def test_current_sp500_suspension_rules_do_not_invent_zero_limits(self):
+        cases = [
+            (
+                "博时标普500交易型开放式指数证券投资基金联接基金A、C两类份额暂停申购、转换转入、定期定额投资业务公告",
+                "代码050025、006075。暂停申购起始日2026年5月11日。",
+                {"050025", "006075"}, "2026-05-11",
+            ),
+            (
+                "天弘基金管理有限公司关于天弘标普500发起式证券投资基金（QDII-FOF）暂停申购及定期定额投资业务的公告",
+                "代码007721、007722、022523。暂停申购起始日2026年06月01日。",
+                {"007721", "007722", "022523"}, "2026-06-01",
+            ),
+            (
+                "国泰标普500交易型开放式指数证券投资基金发起式联接基金（QDII）暂停申购、定期定额投资业务的公告",
+                "代码017028、017030。暂停申购业务起始日2025年10月17日。",
+                {"017028", "017030"}, "2025-10-17",
+            ),
+        ]
+        for title, text, codes, effective in cases:
+            with self.subTest(title=title[:14]):
+                rules = official_rules.parse_supported_rules(
+                    title, text, "http://eid.csrc.gov.cn/fund/suspended", "2026-08-01"
+                )
+                self.assertEqual({rule["fund_code"] for rule in rules}, codes)
+                self.assertEqual({rule["purchase_status"] for rule in rules}, {"suspended"})
+                self.assertEqual({rule["limit_state"] for rule in rules}, {"not_applicable"})
+                self.assertEqual({rule["daily_limit_yuan"] for rule in rules}, {None})
+                self.assertEqual({rule["effective_at"] for rule in rules}, {effective})
+
     def test_supported_but_incomplete_body_does_not_invent_rule(self):
         self.assertEqual(
             official_rules.parse_supported_rules(

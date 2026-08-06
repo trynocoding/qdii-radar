@@ -87,6 +87,8 @@ SOURCE_HUITIANFU = "huitianfu"
 SOURCE_BAOYING = "baoying"
 SOURCE_DACHENG = "dacheng"
 SOURCE_HUATAI = "huatai"
+SOURCE_TIANHONG = "tianhong"
+SOURCE_GUOTAI = "guotai"
 
 # ---- 中国证监会基金电子披露网站(官方公告证据层) ----
 # 该平台当前公开页面仍通过 HTTP 提供；这里只采集公开公告元数据和原文链接，
@@ -113,6 +115,8 @@ SOURCE_DISPLAY = {
     SOURCE_BAOYING: "宝盈基金官方公告",
     SOURCE_DACHENG: "大成基金官方公告",
     SOURCE_HUATAI: "华泰柏瑞基金官方公告",
+    SOURCE_TIANHONG: "天弘基金官方公告",
+    SOURCE_GUOTAI: "国泰基金官方公告",
 }
 
 # 基金管理人(公司简称, 来自 jbgk 页"基金管理人"字段) -> 基金公司官网数据源
