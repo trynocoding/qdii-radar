@@ -49,8 +49,7 @@ def fetch_gf_limit(code, session=None):
 def parse_gf_limit(data):
     """解析广发接口返回。
 
-    返回 dict(subscribe_status, daily_limit_yuan, daily_limit_raw, raw_text)；
-    data 为 None 时返回 None。
+    返回申购、渠道、限额三个语义维度及原始证据；data 为 None 时返回 None。
 
     语义:
       daily_limit_yuan = 0   -> 暂停申购
@@ -67,6 +66,9 @@ def parse_gf_limit(data):
             "daily_limit_yuan": None,
             "daily_limit_raw": None,
             "raw_text": raw_text,
+            "purchase_status": "unknown",
+            "sale_status": "unknown",
+            "limit_state": "unknown",
         }
 
     maxb = data.get("MAX_ALLOT_BALA")
@@ -77,6 +79,9 @@ def parse_gf_limit(data):
             "daily_limit_yuan": None,
             "daily_limit_raw": None,
             "raw_text": raw_text + "；未披露限额，不推断可售状态",
+            "purchase_status": "unknown",
+            "sale_status": "unknown",
+            "limit_state": "unknown",
         }
 
     s = str(maxb).strip()
@@ -87,6 +92,9 @@ def parse_gf_limit(data):
             "daily_limit_yuan": None,
             "daily_limit_raw": s,
             "raw_text": raw_text,
+            "purchase_status": "unknown",
+            "sale_status": "unknown",
+            "limit_state": "unknown",
         }
     num = float(m.group(1).replace(",", ""))
     unit = m.group(2) or "元"
@@ -97,6 +105,9 @@ def parse_gf_limit(data):
         "daily_limit_yuan": limit_yuan,
         "daily_limit_raw": f"{m.group(1)}{unit}",
         "raw_text": raw_text,
+        "purchase_status": "suspended" if limit_yuan == 0 else "unknown",
+        "sale_status": "unknown",
+        "limit_state": "not_applicable" if limit_yuan == 0 else "known_amount",
     }
 
 

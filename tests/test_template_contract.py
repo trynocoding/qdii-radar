@@ -116,6 +116,21 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("trigger.setAttribute('aria-controls'", TEMPLATE)
         self.assertNotIn('<tr class="data-row" tabindex="0"', TEMPLATE)
 
+    def test_official_rules_show_channel_effective_date_and_evidence(self):
+        self.assertIn("官方直销限额", TEMPLATE)
+        self.assertIn("i&&i.official_direct_rule", TEMPLATE)
+        self.assertNotIn("基金公司公开规则</th>", TEMPLATE)
+        self.assertIn("officialScopeLabel(rule.channel_scope)", TEMPLATE)
+        self.assertIn("rule.effective_at", TEMPLATE)
+        self.assertIn("safeEvidenceUrl(rule.evidence_url", TEMPLATE)
+        self.assertIn("channel_difference", TEMPLATE)
+
+    def test_main_table_combines_tiantian_purchase_and_sale_state(self):
+        self.assertIn("<th>天天状态</th><th>天天限额</th>", TEMPLATE)
+        self.assertIn("function tiantianStatusTag(i)", TEMPLATE)
+        self.assertIn("sale==='not_sold'", TEMPLATE)
+        self.assertNotIn("<th>申购状态</th><th>天天渠道</th>", TEMPLATE)
+
     def test_analytics_page_attributes_free_geo_database(self):
         self.assertIn('href="https://db-ip.com"', ANALYTICS_TEMPLATE)
         self.assertIn("IP Geolocation by DB-IP", ANALYTICS_TEMPLATE)

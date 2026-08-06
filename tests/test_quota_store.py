@@ -12,11 +12,26 @@ from tests.db_case import TemporaryDatabaseCase
 
 
 def observation(status, limit=None, raw=None):
+    purchase_status = (
+        "purchasable" if status in {"开放申购", "限大额"}
+        else "suspended" if status == "暂停申购"
+        else "unknown"
+    )
+    sale_status = "not_sold" if status == "暂不销售" else "unknown"
+    limit_state = (
+        "not_applicable" if status in {"暂停申购", "暂不销售"}
+        else "known_amount" if limit is not None and limit > 0
+        else "not_stated" if status == "开放申购"
+        else "unknown"
+    )
     return {
         "subscribe_status": status,
         "daily_limit_yuan": limit,
         "daily_limit_raw": raw,
         "raw_text": raw or status,
+        "purchase_status": purchase_status,
+        "sale_status": sale_status,
+        "limit_state": limit_state,
     }
 
 
@@ -45,6 +60,14 @@ class TestQuotaStore(TemporaryDatabaseCase):
                 "SELECT channel FROM quota_current WHERE source='guangfa'"
             ).fetchone()
         self.assertEqual(current["channel"], "official_public")
+
+    def test_missing_semantic_dimensions_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "purchase_status"):
+            save_observation(
+                "000001", "eastmoney",
+                {"subscribe_status": "限大额", "daily_limit_yuan": 100,
+                 "daily_limit_raw": "100元", "raw_text": "限额100元"},
+            )
 
     def test_no_data_and_partial_do_not_destroy_exact_current(self):
         save_observation("000001", "eastmoney", observation("限大额", 1000, "1000元"))

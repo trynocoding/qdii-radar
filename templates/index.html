@@ -231,6 +231,8 @@
   .anomaly{color:var(--red);}
   .gf-fill{color:var(--green);font-weight:700;}
   .gf-diff{color:var(--amber);font-weight:600;}
+  .official-direct{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;}
+  .official-direct a{font-size:12px;font-weight:500;}
   .src-gf{color:var(--green);font-size:11px;font-weight:600;}
   .src-em{color:var(--primary);font-size:11px;font-weight:600;}
 
@@ -290,12 +292,11 @@
     #list-table tbody td:nth-child(2)::before{content:"名称";}
     #list-table tbody td:nth-child(3)::before{content:"类型";}
     #list-table tbody td:nth-child(4)::before{content:"份额";}
-    #list-table tbody td:nth-child(5)::before{content:"申购状态";}
-    #list-table tbody td:nth-child(6)::before{content:"天天基金渠道状态";}
-    #list-table tbody td:nth-child(7)::before{content:"天天基金单日限额";}
-    #list-table tbody td:nth-child(8)::before{content:"基金公司公开规则";}
-    #list-table tbody td:nth-child(9)::before{content:"数据质量";}
-    #list-table tbody td:nth-child(10)::before{content:"数据获取时间";}
+    #list-table tbody td:nth-child(5)::before{content:"天天状态";}
+    #list-table tbody td:nth-child(6)::before{content:"天天限额";}
+    #list-table tbody td:nth-child(7)::before{content:"官方直销限额";}
+    #list-table tbody td:nth-child(8)::before{content:"质量";}
+    #list-table tbody td:nth-child(9)::before{content:"更新时间";}
     .toolbar input,.toolbar select,.toolbar button{flex:1 1 calc(50% - 5px);min-width:0;}
     .toolbar input[type=text]{flex:1 1 100%;}
     .pager{justify-content:center;}
@@ -377,7 +378,7 @@
     <button type="button" class="btn" id="search-btn">搜索</button>
     <button type="button" class="btn secondary" id="clear-filters">清除筛选</button>
   </div>
-  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>天天基金渠道状态</th><th>天天基金单日限额</th><th>基金公司公开规则</th><th>数据质量</th><th>数据获取时间</th></tr></thead>
+  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>天天状态</th><th>天天限额</th><th>官方直销限额</th><th>质量</th><th>更新时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
   <div class="pager" id="list-pager" aria-label="基金检索分页"></div>
 </div>
@@ -413,7 +414,7 @@
   <div class="stats" id="stats"></div>
   <div class="panel data-note">
     <h2>数据口径</h2>
-    <p>主列表展示个人投资者、人民币、场外 QDII 份额。申购状态、渠道是否代销、限额金额和数据质量分别展示；官网公开规则不会自动补全天天基金渠道数据。</p>
+    <p>“天天限额”是天天基金渠道锚点；“官方直销限额”只展示基金公司明确标注为网上或电子直销渠道的额度。渠道未注明的公告仅保留在详情中。</p>
     <p style="margin-top:8px">“限额未披露”只表示当前公开规则中没有明确金额，不代表无限额。过期、异常或来源冲突的数据不进入明确额度排名。</p>
     <p style="margin-top:8px"><a href="https://github.com/trynocoding/qdii-radar" target="_blank" rel="noopener noreferrer">项目与问题反馈</a></p>
   </div>
@@ -446,16 +447,12 @@ function clsTag(c){
   if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
   return `<span class="cls cls-other" title="未标注份额类别">未标注</span>`;
 }
-function purchaseTag(i){
-  const value = i&&i.purchase_status ? i.purchase_status : (i&&['开放申购','限大额'].includes(i.subscribe_status)?'purchasable':(i&&i.subscribe_status==='暂停申购'?'suspended':'unknown'));
+function tiantianStatusTag(i){
+  const sale=i&&i.sale_status||'unknown';
+  const value=i&&i.purchase_status||'unknown';
+  if(sale==='not_sold') return '<span class="tag tag-pause">不代销</span>';
   const labels={purchasable:'可申购',suspended:'暂停申购',unknown:'状态未知'};
   const cls=value==='purchasable'?'tag-open':(value==='suspended'?'tag-pause':'tag-nodata');
-  return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
-}
-function saleTag(i){
-  const value=i&&i.sale_status||'unknown';
-  const labels={on_sale:'在售',not_sold:'该渠道不代销',unknown:'渠道状态未知'};
-  const cls=value==='on_sale'?'tag-open':(value==='not_sold'?'tag-pause':'tag-nodata');
   return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
 }
 function qualityTag(i){
@@ -487,32 +484,29 @@ function observationTag(status, limit){
   else label = status==='未知' ? '状态未知' : (status || '暂无有效数据');
   return `<span class="tag ${cls}">${esc(label)}</span>`;
 }
-const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
-function fmtGf(i){
-  if(!i || !i.gf_status) return '<span class="muted">-</span>';
-  const s = i.gf_status;
-  const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
-  const scope = i.gf_channel==='direct_online' ? '网上直销' : '官网公开规则（未标明销售渠道）';
-  const title = (src ? src+'官网' : '基金公司官网') + ' · ' + scope;
-  if(s==='无数据') return `<span class="muted" title="${title} · 未覆盖">-</span>`;
-  let txt;
-  if(s==='限大额') txt = i.gf_limit!=null? fmtYuan(i.gf_limit) : (esc(i.gf_limit_raw) || '金额未披露');
-  else if(s==='开放申购') txt = '未见明确限额';
-  else if(s==='暂停申购') txt = '暂停申购';
-  else if(s==='暂不销售') txt = '暂不销售';
-  else txt = '-';
-  const cls = i.comparison_kind==='same' ? 'gf-fill' : (i.comparison_kind==='neutral' ? '' : 'gf-diff');
-  const desc = i.comparison_note || '';
-  const quality = i.gf_quality==='partial'?' · 金额待确认':'';
-  if(cls) return `<span class="${cls}" title="${title} · ${desc}${quality}">${txt}${quality?' *':''}</span>`;
-  if(s==='限大额') return `<span title="${title}${quality}">${txt}${quality?' *':''}</span>`;
-  return `<span class="muted" title="${title}">${txt}</span>`;
+const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jianxin:'建信', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
+function officialScopeLabel(scope){
+  return scope==='direct_online'?'网上直销':(scope==='official_public'?'官网公开规则':'公告未限定渠道');
+}
+function safeEvidenceUrl(value){
+  try{const u=new URL(value);return u.protocol==='http:'&&u.hostname==='eid.csrc.gov.cn'&&u.pathname.startsWith('/fund/')?u.href:''}catch(e){return''}
+}
+function fmtOfficialDirect(i){
+  const rule=i&&i.official_direct_rule;
+  if(!rule) return '<span class="muted">-</span>';
+  let amount='限额未披露';
+  if(rule.subscribe_status==='暂停申购') amount='暂停申购';
+  else if(rule.limit_state==='known_amount'&&rule.daily_limit_yuan!=null) amount=fmtYuan(rule.daily_limit_yuan);
+  const url=safeEvidenceUrl(rule.evidence_url||'');
+  const evidence=url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="查看官方直销限额公告">依据</a>`:'';
+  const effective=rule.effective_at?`自 ${fmtDay(rule.effective_at)} 生效`:(rule.observed_at?`获取于 ${fmtTime(rule.observed_at)}`:'');
+  return `<span class="official-direct" title="${esc(effective)}"><strong>${esc(amount)}</strong>${evidence}</span>`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function fullTime(t){ return t? t.replace('T',' ')+' CST' : '暂无时间'; }
 function timeHtml(t){ return t? `<time datetime="${esc(t)}" title="${esc(fullTime(t))}">${fmtTime(t)}</time>` : '-'; }
 function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
-const CHANGE_CLASS = {'首次纳入渠道监控':'tag-nodata','停售':'tag-pause','恢复销售':'tag-open','暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
+const CHANGE_CLASS = {'停售':'tag-pause','恢复销售':'tag-open','暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
 function changeTag(ct){
   if(!ct) return '';
   return ` <span class="tag ${CHANGE_CLASS[ct.replace('+异常','')]||'tag-nodata'}">${ct}</span>`;
@@ -573,15 +567,20 @@ async function showDetail(code, tr){
   lastDetailHistory = r.history || [];
   const latest = r.latest||{};
   const em = latest.eastmoney;
-  let gf = null, gfKey = null;
-  for(const k in latest){ if(k!=='eastmoney'){ gf = latest[k]; gfKey = k; break; } }
-  const gfScope = gf && gf.channel==='direct_online' ? '网上直销' : '官网公开规则';
-  const gfLabel = (SOURCE_NAME[gfKey]||gfKey||'') + '（' + gfScope + '）';
+  const officialRules = r.official_rules||[];
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
      <td class="limit-val">${fmtLimit(x)}</td>
-     <td class="muted">${timeHtml(x.collected_at)}</td></tr>`
-     : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">暂无数据</td></tr>`;
+     <td class="muted">${timeHtml(x.collected_at)}</td><td>-</td></tr>`
+     : `<tr><td class="${cls}">${label}</td><td colspan=4 class="muted">暂无数据</td></tr>`;
+  const officialRows = officialRules.map(rule=>{
+    const src=SOURCE_NAME[rule.source]||rule.manager||rule.source_name||rule.source||'基金公司';
+    const url=safeEvidenceUrl(rule.evidence_url||'');
+    const evidence=url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看公告</a>`:'-';
+    return `<tr><td class="src-gf">${esc(src)}（${esc(officialScopeLabel(rule.channel_scope))}）</td>
+      <td>${statusTag(rule.subscribe_status,'official')}</td><td class="limit-val">${fmtLimit(rule)}</td>
+      <td class="muted">${rule.effective_at?`自 ${esc(rule.effective_at)}`:timeHtml(rule.observed_at)}</td><td>${evidence}</td></tr>`;
+  }).join('');
   const srcName = (s)=> SOURCE_NAME[s] || s || '';
   const hist = (r.history||[]).map(h =>
     `<tr><td class="${h.source==='eastmoney'?'src-em':'src-gf'}">${h.source==='eastmoney'?'代销':('直销·'+srcName(h.source))}</td>
@@ -589,10 +588,10 @@ async function showDetail(code, tr){
      <td class="limit-val">${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? fmtYuan(h.daily_limit_yuan):'-'))}</td>
      <td class="muted">${timeHtml(h.collected_at)}</td>
      <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
-  const vCls = r.verdict_kind==='same'?'tag-open':(r.verdict_kind==='neutral'?'tag-nodata':(r.verdict_kind==='uncertain'?'tag-limit':'tag-pause'));
+  const vCls = ['same','channel_consistent'].includes(r.verdict_kind)?'tag-open':(r.verdict_kind==='neutral'?'tag-nodata':(['scope_uncertain','channel_difference'].includes(r.verdict_kind)?'tag-limit':'tag-pause'));
   const ann = r.announcement;
   const annOk = ann && /^http:\/\/eid\.csrc\.gov\.cn\/fund\//.test(ann.url||'');
-  const annHtml = annOk ? `<div class="muted" style="margin-top:6px">官方公告 · ${esc(ann.announcement_date||'')} · <a href="${esc(ann.url)}" target="_blank" rel="noopener noreferrer">${esc(ann.title)}</a></div>` : '';
+  const annHtml = annOk && !officialRules.length ? `<div class="muted" style="margin-top:6px">官方公告 · ${esc(ann.announcement_date||'')} · <a href="${esc(ann.url)}" target="_blank" rel="noopener noreferrer">${esc(ann.title)}</a></div>` : '';
   const row = document.createElement('tr');
   row.className = 'history-row';
   row.id = 'detail-'+code;
@@ -603,8 +602,8 @@ async function showDetail(code, tr){
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
     <span class="tag ${vCls}" style="margin-left:8px">渠道对比 · ${esc(r.verdict)}</span>${annHtml}
     <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas><div id="detail-chart-empty" class="muted" hidden style="padding:72px 0;text-align:center">暂无明确金额趋势；非数值状态见历史记录</div></div>
-    <table style="margin-top:8px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
-    <tbody>${srcRow('天天基金（代销）','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
+    <table style="margin-top:8px"><thead><tr><th>渠道/规则</th><th>状态</th><th>限额</th><th>生效/获取时间</th><th>证据</th></tr></thead>
+    <tbody>${srcRow('天天基金（代销）','src-em',em)}${officialRows||'<tr><td class="src-gf">基金公司官方规则</td><td colspan=4 class="muted">暂无已确认的结构化规则</td></tr>'}</tbody></table>
     <div class="muted" style="margin:8px 0 2px">历史记录</div>
     <table><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th><th>异常</th></tr></thead>
     <tbody>${hist||'<tr><td colspan=5 class="muted">暂无历史记录</td></tr>'}</tbody></table></div></td>`;
@@ -816,18 +815,21 @@ function renderDashboardSection(key){
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">暂无异常</td></tr>';
   }else if(key==='cross'){
     document.getElementById('cross-tbody').innerHTML = items.map(i => {
-      const src = SOURCE_NAME[i.gf_source] || i.gf_source || '';
+      const src = SOURCE_NAME[i.official_source] || i.official_source || '';
       const emTxt = i.em_status==='限大额' ? (i.em_limit!=null? fmtYuan(i.em_limit) : '金额未披露') : (i.em_status==='开放申购' ? '未见明确限额' : '');
-      const gfTxt = i.gf_status==='限大额' ? (i.gf_limit!=null? fmtYuan(i.gf_limit) : '金额未披露') : (i.gf_status==='开放申购' ? '未见明确限额' : '');
+      const officialTxt = i.official_status==='限大额' ? (i.official_limit!=null? fmtYuan(i.official_limit) : '金额未披露') : (i.official_status==='开放申购' ? '未见明确限额' : '');
       const note = i.comparison_note || '来源信息不同';
-      const cls = i.comparison_kind==='same' ? 'gf-fill' : (i.comparison_kind==='neutral' ? '' : 'gf-diff');
-      const scope = i.gf_channel==='direct_online' ? '网上直销' : '公开规则（未标明销售渠道）';
+      const cls = ['same','channel_consistent'].includes(i.comparison_kind) ? 'gf-fill' : (i.comparison_kind==='neutral' ? '' : 'gf-diff');
+      const scope = officialScopeLabel(i.official_channel);
       const gfTitle = (src ? src+'官网' : '基金公司官网') + ' · ' + scope;
       const emCell = `${statusTag(i.em_status)} <span class="limit-val">${emTxt||'-'}</span>`;
-      const gfCell = i.gf_status ? `${statusTag(i.gf_status, 'official')} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>` : '<span class="muted">-</span>';
+      const evidence=safeEvidenceUrl(i.official_evidence_url||'');
+      const evidenceLink=evidence?` <a href="${esc(evidence)}" target="_blank" rel="noopener noreferrer">公告</a>`:'';
+      const effective=i.official_effective_at?`<span class="muted"> · 自 ${esc(i.official_effective_at)}</span>`:'';
+      const officialCell = i.official_status ? `${statusTag(i.official_status, 'official')} <span class="limit-val ${cls}" title="${gfTitle}">${officialTxt||'-'}</span>${effective}${evidenceLink}` : '<span class="muted">-</span>';
       const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
       return `<tr class="data-row" ${rowA11y(i)}><td class="code">${i.code}</td><td>${esc(i.name)}${detailButton(i)}</td>
-        <td>${clsTag(i.share_class)}</td><td>${emCell}</td><td>${gfCell}</td><td>${noteCell}</td></tr>`;
+        <td>${clsTag(i.share_class)}</td><td>${emCell}</td><td>${officialCell}</td><td>${noteCell}</td></tr>`;
     }).join('') || '<tr><td colspan=6 class="muted">暂无来源差异</td></tr>';
   }
   renderPager(`${key}-pager`, dashboardPages[key], dashboardData[key].length, DASHBOARD_PAGE_SIZE, key);
@@ -901,7 +903,7 @@ async function search(page=1, prefetched=null){
   const hasRenderedResults = tbody.dataset.loaded === 'true';
   table.setAttribute('aria-busy', 'true');
   if(!hasRenderedResults){
-    tbody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
   }
   try{
     const params = new URLSearchParams({
@@ -926,14 +928,13 @@ async function search(page=1, prefetched=null){
         <td>${esc(i.name)}${anomalyMark(i)}${detailButton(i)}</td>
         <td class="type">${esc(i.type||'')}</td>
         <td>${clsTag(i.share_class)}</td>
-        <td>${purchaseTag(i)}</td>
-        <td>${saleTag(i)}</td>
+        <td>${tiantianStatusTag(i)}</td>
         <td class="limit-val">${fmtLimit(i)}</td>
-        <td class="limit-val">${fmtGf(i)}</td>
+        <td class="limit-val">${fmtOfficialDirect(i)}</td>
         <td>${qualityTag(i)}</td>
-        <td class="muted">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+        <td class="muted">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
     tbody.dataset.loaded = 'true';
-    const total = r.total_count!=null? r.total_count : items.length;
+    const total = r.total_count;
     const totalPages = Math.max(1, Math.ceil(total/SEARCH_PAGE_SIZE));
     if(total>0 && page>totalPages){ search(totalPages); return; }
     renderPager('list-pager', page, total, SEARCH_PAGE_SIZE, 'search');
@@ -942,7 +943,7 @@ async function search(page=1, prefetched=null){
     table.setAttribute('aria-busy', 'false');
     if(!hasRenderedResults){
       document.getElementById('list-pager').innerHTML = '';
-      tbody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
     }
   }
 }

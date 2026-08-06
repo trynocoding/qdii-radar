@@ -7,7 +7,7 @@
 
 查询层在应用启动时完成 SQLite schema、WAL 和索引初始化。Web 工作线程复用
 只读 autocommit 连接，scheduler 与访问统计继续使用短生命周期写连接。两个
-worker 的迁移通过数据库旁的 `.init.lock` 文件串行化。
+worker 的 schema 初始化通过数据库旁的 `.init.lock` 文件串行化。
 
 以下 GET API 缓存序列化后的完整响应：
 

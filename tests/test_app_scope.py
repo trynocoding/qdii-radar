@@ -8,6 +8,34 @@ from quota_store import save_observation
 from tests.db_case import TemporaryDatabaseCase
 
 
+def observation(status, limit=None, raw=None, *, purchase=None, sale="on_sale",
+                limit_state=None):
+    if purchase is None:
+        purchase = (
+            "purchasable" if status in {"开放申购", "限大额"}
+            else "suspended" if status == "暂停申购"
+            else "unknown"
+        )
+    if status == "暂不销售":
+        sale = "not_sold"
+    if limit_state is None:
+        limit_state = (
+            "not_applicable" if status in {"暂停申购", "暂不销售"}
+            else "known_amount" if limit is not None and limit > 0
+            else "not_stated" if status == "开放申购"
+            else "unknown"
+        )
+    return {
+        "subscribe_status": status,
+        "daily_limit_yuan": limit,
+        "daily_limit_raw": raw,
+        "raw_text": raw or status,
+        "purchase_status": purchase,
+        "sale_status": sale,
+        "limit_state": limit_state,
+    }
+
+
 class TestAppScope(TemporaryDatabaseCase):
     def setUp(self):
         super().setUp()
@@ -20,14 +48,12 @@ class TestAppScope(TemporaryDatabaseCase):
         )
         self.add_fund("000004", "测试无额度(QDII)C", share_class="C")
         save_observation(
-            "000001", "eastmoney",
-            {"subscribe_status": "限大额", "daily_limit_yuan": 5000,
-             "daily_limit_raw": "5000元", "raw_text": "限额5000元"},
+            "000001", "eastmoney", observation("限大额", 5000, "5000元"),
         )
 
     def test_list_only_contains_otc_rmb_funds(self):
         result = app.list_qdii(
-            q="", quick="", status="", share_class="",
+            q="", quick="", share_class="",
             sort="code_asc", limit=100, offset=0,
         )
         self.assertEqual([x["code"] for x in result["items"]], ["000001", "000004"])
@@ -48,7 +74,7 @@ class TestAppScope(TemporaryDatabaseCase):
 
     def test_no_data_filter_means_no_trusted_current_state(self):
         result = app.list_qdii(
-            q="", quick="", status="无数据", share_class="",
+            q="", quick="", data_quality="no_data", share_class="",
             sort="code_asc", limit=100, offset=0,
         )
         self.assertEqual([x["code"] for x in result["items"]], ["000004"])
@@ -61,7 +87,7 @@ class TestAppScope(TemporaryDatabaseCase):
 
         def codes(quick):
             result = app.list_qdii(
-                q="", quick=quick, status="", share_class="",
+                q="", quick=quick, share_class="",
                 sort="code_asc", limit=100, offset=0,
             )
             return [item["code"] for item in result["items"]]
@@ -77,29 +103,21 @@ class TestAppScope(TemporaryDatabaseCase):
         self.add_fund("000007", "测试暂停(QDII)A")
         self.add_fund("000008", "测试停售(QDII)A")
         save_observation(
-            "000005", "eastmoney",
-            {"subscribe_status": "开放申购", "daily_limit_yuan": None,
-             "daily_limit_raw": None, "raw_text": "开放申购"},
+            "000005", "eastmoney", observation("开放申购"),
         )
         save_observation(
-            "000006", "eastmoney",
-            {"subscribe_status": "限大额", "daily_limit_yuan": 100,
-             "daily_limit_raw": "100元", "raw_text": "限额100元"},
+            "000006", "eastmoney", observation("限大额", 100, "100元"),
         )
         save_observation(
-            "000007", "eastmoney",
-            {"subscribe_status": "暂停申购", "daily_limit_yuan": 0,
-             "daily_limit_raw": None, "raw_text": "暂停申购"},
+            "000007", "eastmoney", observation("暂停申购", 0),
         )
         save_observation(
-            "000008", "eastmoney",
-            {"subscribe_status": "暂不销售", "daily_limit_yuan": None,
-             "daily_limit_raw": None, "raw_text": "fundIsSale=false"},
+            "000008", "eastmoney", observation("暂不销售", raw="fundIsSale=false"),
         )
 
-        def codes(sort, status=""):
+        def codes(sort, limit_state=""):
             result = app.list_qdii(
-                q="", quick="", status=status, share_class="",
+                q="", quick="", limit_state=limit_state, share_class="",
                 sort=sort, limit=100, offset=0,
             )
             return [item["code"] for item in result["items"]]
@@ -112,19 +130,20 @@ class TestAppScope(TemporaryDatabaseCase):
             codes("limit_desc"),
             ["000001", "000006", "000005", "000007", "000008", "000004"],
         )
-        self.assertEqual(codes("limit_asc", "限大额"), ["000006", "000001"])
+        self.assertEqual(codes("limit_asc", "known_amount"), ["000006", "000001"])
 
     def test_list_pagination_keeps_total_and_stable_pages(self):
         self.add_fund("000005", "测试第五只(QDII)A")
         first = app.list_qdii(
-            q="", quick="", status="", share_class="",
+            q="", quick="", share_class="",
             sort="code_asc", limit=1, offset=0,
         )
         second = app.list_qdii(
-            q="", quick="", status="", share_class="",
+            q="", quick="", share_class="",
             sort="code_asc", limit=1, offset=1,
         )
         self.assertEqual(first["total_count"], 3)
+        self.assertNotIn("total", first)
         self.assertEqual(first["limit"], 1)
         self.assertEqual(first["offset"], 0)
         self.assertEqual([item["code"] for item in first["items"]], ["000001"])
@@ -148,16 +167,35 @@ class TestAppScope(TemporaryDatabaseCase):
         classes = {row["share_class"] for row in result["share_class_dist"]}
         self.assertEqual(classes, {"A", "C", "F", "H", "-"})
 
+    def test_stats_include_structured_official_rule_coverage(self):
+        with db.get_conn() as conn:
+            announcement_id = conn.execute(
+                "INSERT INTO official_announcements "
+                "(source_key,fund_code,title,announcement_date,url,relevant,fetched_at) "
+                "VALUES (?,?,?,?,?,1,?)",
+                ("stats-test", "000001", "测试额度公告", "2026-08-01",
+                 "https://example.test/a.pdf", "2026-08-01T09:00:00+08:00"),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO official_quota_rules "
+                "(announcement_id,fund_code,manager,source,channel_scope,"
+                "purchase_status,limit_state,daily_limit_yuan,effective_at,"
+                "evidence_title,evidence_url,observed_at,parser_version) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (announcement_id, "000001", "建信基金", "jianxin", "direct_online",
+                 "purchasable", "known_amount", 100000, "2026-08-01", "测试额度公告",
+                 "https://example.test/a.pdf", "2026-08-01T09:00:00+08:00", 1),
+            )
+        sources = {row["source"]: row for row in app.stats()["sources"]}
+        self.assertEqual(sources["jianxin"]["count"], 1)
+        self.assertEqual(sources["jianxin"]["display_name"], "建信基金官方公告")
+
     def test_dashboard_and_trends_queries_accept_new_schema(self):
         save_observation(
-            "000001", "eastmoney",
-            {"subscribe_status": "限大额", "daily_limit_yuan": 5000,
-             "daily_limit_raw": "5000元", "raw_text": "限额5000元",
-             "sale_status": "on_sale"},
+            "000001", "eastmoney", observation("限大额", 5000, "5000元"),
         )
         dashboard = app.dashboard()
         trends = app.trends()
-        self.assertEqual(dashboard["top_buyable"][0]["code"], "000001")
         self.assertEqual(
             dashboard["top_explicit_limits"][0]["limit_state"], "known_amount"
         )
@@ -166,68 +204,80 @@ class TestAppScope(TemporaryDatabaseCase):
     def test_comparison_does_not_treat_official_limit_as_distributor_fill(self):
         save_observation(
             "000001", "guangfa",
-            {"subscribe_status": "限大额", "daily_limit_yuan": 100,
-             "daily_limit_raw": "100元", "raw_text": "MAX_ALLOT_BALA=100"},
+            observation("限大额", 100, "100元", purchase="unknown", sale="unknown"),
         )
         result = app.list_qdii(
-            q="000001", quick="", status="", share_class="",
+            q="000001", quick="", share_class="",
             sort="code_asc", limit=10, offset=0,
         )
         item = result["items"][0]
-        self.assertEqual(item["gf_channel"], "official_public")
-        self.assertIn("渠道/口径可能不同", item["comparison_note"])
+        self.assertFalse(any(key.startswith("gf_") for key in item))
+        self.assertEqual(item["official_rules"][0]["channel_scope"], "official_public")
+        self.assertIsNone(item["official_direct_rule"])
+        self.assertIn("渠道口径未标明", item["comparison_note"])
+        self.assertEqual(item["comparison_kind"], "scope_uncertain")
+        self.assertNotIn("conflict", item["quality_flags"])
         self.assertNotIn("补全", item["comparison_note"])
+
+    def test_announcement_rule_is_returned_without_overwriting_anchor(self):
+        with db.get_conn() as conn:
+            announcement_id = conn.execute(
+                "INSERT INTO official_announcements "
+                "(source_key,fund_code,title,announcement_date,url,fetched_at) "
+                "VALUES ('jx-test','000001','建信直销限额公告','2026-01-01',"
+                "'http://eid.csrc.gov.cn/fund/test','2026-01-01T09:00:00')"
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO official_quota_rules "
+                "(announcement_id,fund_code,manager,source,channel_scope,scope_note,"
+                "purchase_status,limit_state,daily_limit_yuan,daily_limit_raw,"
+                "effective_at,announced_at,evidence_title,evidence_url,observed_at,"
+                "parser_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (announcement_id, "000001", "建信基金", "jianxin", "direct_online",
+                 "建信基金直销渠道", "purchasable", "known_amount", 100000,
+                 "10万元", "2026-01-02", "2026-01-01", "建信直销限额公告",
+                 "http://eid.csrc.gov.cn/fund/test", "2026-01-01T09:00:00", 1),
+            )
+        result = app.list_qdii(
+            q="000001", quick="", share_class="",
+            sort="code_asc", limit=10, offset=0,
+        )
+        item = result["items"][0]
+        self.assertEqual(item["daily_limit_yuan"], 5000)
+        self.assertEqual(item["official_rules"][0]["daily_limit_yuan"], 100000)
+        self.assertEqual(item["official_rules"][0]["channel_scope"], "direct_online")
+        self.assertEqual(item["official_direct_rule"]["daily_limit_yuan"], 100000)
+        self.assertEqual(item["comparison_kind"], "channel_difference")
+        self.assertNotIn("conflict", item["quality_flags"])
 
     def test_not_on_sale_comparison_marks_official_sale_status_unknown(self):
         save_observation(
-            "000001", "eastmoney",
-            {"subscribe_status": "暂不销售", "daily_limit_yuan": None,
-             "daily_limit_raw": None, "raw_text": "fundIsSale=false"},
+            "000001", "eastmoney", observation("暂不销售", raw="fundIsSale=false"),
         )
         save_observation(
             "000001", "guangfa",
-            {"subscribe_status": "限大额", "daily_limit_yuan": 100,
-             "daily_limit_raw": "100元", "raw_text": "MAX_ALLOT_BALA=100"},
+            observation("限大额", 100, "100元", purchase="unknown", sale="unknown"),
         )
         result = app.compare_sources("000001")
         self.assertEqual(result["latest"]["eastmoney"]["subscribe_status"], "暂不销售")
-        self.assertIn("未标明销售渠道", result["verdict"])
-
-    def test_first_channel_sale_evidence_is_not_labelled_as_new_stop_sale(self):
-        self.assertEqual(
-            app._change_type(
-                "暂不销售", "限大额", 0,
-                "天天基金产品页 fundIsSale=false；基金申购规则：限大额",
-                "交易状态：限大额",
-            ),
-            "首次纳入渠道监控",
-        )
-        # 兼容本次迁移运行时已经写入数据库的早期中文证据格式。
-        self.assertEqual(
-            app._change_type(
-                "暂不销售", "开放申购", 0,
-                "天天基金渠道可售：否；基金申购规则：开放申购",
-                "交易状态：开放申购",
-            ),
-            "首次纳入渠道监控",
-        )
+        self.assertIn("渠道口径未标明", result["verdict"])
 
     def test_semantic_filters_do_not_mix_channel_and_purchase_status(self):
         self.add_fund("000005", "测试渠道不代销(QDII)A")
         save_observation(
             "000005", "eastmoney",
-            {"subscribe_status": "暂不销售", "daily_limit_yuan": None,
-             "daily_limit_raw": None, "raw_text": "fundIsSale=false",
-             "purchase_status": "purchasable", "sale_status": "not_sold",
-             "limit_state": "not_stated"},
+            observation(
+                "暂不销售", raw="fundIsSale=false", purchase="purchasable",
+                limit_state="not_applicable",
+            ),
         )
         purchasable = app.list_qdii(
-            q="", quick="", status="", purchase_status="purchasable",
+            q="", quick="", purchase_status="purchasable",
             sale_status="", limit_state="", share_class="", sort="code_asc",
             limit=100, offset=0,
         )
         not_sold = app.list_qdii(
-            q="", quick="", status="", purchase_status="",
+            q="", quick="", purchase_status="",
             sale_status="not_sold", limit_state="", share_class="",
             sort="code_asc", limit=100, offset=0,
         )
@@ -236,11 +286,7 @@ class TestAppScope(TemporaryDatabaseCase):
 
     def test_stop_sale_requires_two_comparable_channel_observations(self):
         self.assertEqual(
-            app._change_type(
-                "暂不销售", "开放申购", 0,
-                "天天基金产品页 fundIsSale=false",
-                "天天基金产品页 fundIsSale=true；基金申购规则：开放申购",
-            ),
+            app._change_type("暂不销售", "开放申购", 0),
             "停售",
         )
 

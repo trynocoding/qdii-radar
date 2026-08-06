@@ -29,7 +29,8 @@ import analytics as site_analytics
 from db import get_read_conn, init_db
 from config import (
     SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
-    SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS, TREND_TOP,
+    SOURCE_JIANXIN, SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS,
+    TREND_TOP,
 )
 
 # 生产默认关闭交互式文档(/docs /redoc /openapi.json),避免接口结构向公网泄露;
@@ -350,6 +351,7 @@ _TASK_TO_SOURCE = {
     "quota_gf": SOURCE_GUANGFA,
     "quota_bosera": SOURCE_BOSERA,
     "quota_efunds": SOURCE_EFUNDS,
+    "official_rules": SOURCE_JIANXIN,
 }
 
 # 额度排序只把明确金额放入数值序；未披露、暂停/停售和无数据依次靠后。
@@ -532,6 +534,84 @@ def _official_join(alias="gf"):
     )
 
 
+def _official_rules_for_codes(conn, codes):
+    """返回基金代码 -> 当前官网/API/公告规则列表，保留渠道和证据口径。"""
+    result = {code: [] for code in codes}
+    if not codes:
+        return result
+    placeholders = ",".join("?" for _ in codes)
+
+    observations = conn.execute(
+        "SELECT fund_code,source,channel,investor_type,operation,subscribe_status,"
+        "purchase_status,sale_status,limit_state,daily_limit_yuan,daily_limit_raw,"
+        "observed_at,quality FROM quota_current "
+        f"WHERE source!=? AND fund_code IN ({placeholders}) "
+        "ORDER BY observed_at DESC",
+        [SOURCE_EASTMONEY] + list(codes),
+    ).fetchall()
+    for row in observations:
+        item = dict(row)
+        channel = item.pop("channel")
+        item.update({
+            "source_name": SOURCE_DISPLAY.get(item["source"], item["source"]),
+            "channel_scope": channel,
+            "scope_note": (
+                "基金公司网上直销"
+                if channel == "direct_online"
+                else "基金公司公开规则未标明销售渠道"
+            ),
+            "limit_period": "daily",
+            "aggregation": None,
+            "effective_at": None,
+            "announced_at": None,
+            "evidence_type": "official_observation",
+            "evidence_title": None,
+            "evidence_url": None,
+        })
+        result[item["fund_code"]].append(item)
+
+    today = datetime.now(BJT).date().isoformat()
+    rows = conn.execute(
+        "SELECT fund_code,manager,source,channel_scope,scope_note,investor_type,"
+        "operation,limit_period,aggregation,purchase_status,limit_state,"
+        "daily_limit_yuan,daily_limit_raw,effective_at,announced_at,evidence_title,"
+        "evidence_url,observed_at,quality,announcement_id "
+        f"FROM official_quota_rules WHERE fund_code IN ({placeholders}) "
+        "AND (effective_at IS NULL OR effective_at<=?) "
+        "ORDER BY fund_code,effective_at DESC,announcement_id DESC",
+        list(codes) + [today],
+    ).fetchall()
+    seen = set()
+    for row in rows:
+        item = dict(row)
+        key = (
+            item["fund_code"], item["source"], item["channel_scope"],
+            item["investor_type"], item["operation"],
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        item["source_name"] = SOURCE_DISPLAY.get(item["source"], item["manager"])
+        item["subscribe_status"] = (
+            "暂停申购" if item["purchase_status"] == "suspended"
+            else "限大额" if item["limit_state"] == "known_amount"
+            else "开放申购" if item["purchase_status"] == "purchasable"
+            else "未知"
+        )
+        item["sale_status"] = "unknown"
+        item["evidence_type"] = "announcement"
+        item.pop("announcement_id", None)
+        result[item["fund_code"]].append(item)
+
+    scope_order = {"direct_online": 0, "official_public": 1, "unspecified": 2}
+    for items in result.values():
+        items.sort(key=lambda item: (
+            scope_order.get(item.get("channel_scope"), 3),
+            item.get("effective_at") or item.get("observed_at") or "",
+        ), reverse=False)
+    return result
+
+
 def _comparison_note(em_status, em_limit, official_status, official_limit,
                      official_source=None, official_channel=None):
     """生成保守的跨来源说明，不把官网字段当作代销数据的补全或真值。"""
@@ -544,28 +624,33 @@ def _comparison_note(em_status, em_limit, official_status, official_limit,
                  or official_source == SOURCE_EFUNDS)
     if em_status == "暂不销售":
         if is_direct:
-            return "天天基金渠道不代销；网上直销状态见右列", "different"
-        return "天天基金渠道不代销；官网规则未标明销售渠道", "uncertain"
+            return "天天基金渠道不代销；网上直销规则独立适用", "channel_difference"
+        return "天天基金渠道不代销；官网规则渠道口径未标明", "scope_uncertain"
 
     same = em_status == official_status and em_limit == official_limit
     if is_direct:
         if same:
-            return "代销与网上直销规则一致", "same"
+            return "代销与网上直销数值一致，但渠道独立", "channel_consistent"
         if (em_status == official_status == "限大额"
                 and em_limit is None and official_limit is not None):
-            return "天天基金未披露金额；网上直销另有额度", "uncertain"
+            return "天天基金未披露金额；网上直销另有额度", "channel_difference"
         if em_status == official_status == "限大额":
-            return "代销与网上直销额度不同", "different"
-        return "代销与网上直销状态不同", "different"
+            return "代销与网上直销额度不同", "channel_difference"
+        return "代销与网上直销状态不同", "channel_difference"
+
+    if official_channel == "distributor":
+        if same:
+            return "同一代销渠道规则一致", "same"
+        return "同一代销渠道来源不一致", "conflict"
 
     if same:
-        return "规则字段一致；官网信息未标明销售渠道", "uncertain"
+        return "规则数值一致；官网信息未标明销售渠道", "scope_uncertain"
     if (em_status == official_status == "限大额"
             and em_limit is None and official_limit is not None):
-        return "天天基金未披露金额；官网额度不能补全代销", "uncertain"
+        return "天天基金未披露金额；官网规则渠道口径未标明", "scope_uncertain"
     if em_status == official_status == "限大额":
-        return "两来源额度不同；渠道/口径可能不同", "different"
-    return "两来源规则不同；渠道/口径可能不同", "different"
+        return "两来源额度不同；官网规则渠道口径未标明", "scope_uncertain"
+    return "两来源规则不同；官网规则渠道口径未标明", "scope_uncertain"
 
 
 def _announcement_join(alias="oa"):
@@ -576,24 +661,9 @@ def _announcement_join(alias="oa"):
     )
 
 
-def _has_channel_sale_evidence(raw_text):
-    """是否已取得天天基金产品页的渠道可售标记。"""
-    text = raw_text or ""
-    return ("fundIsSale=" in text
-            or "天天基金渠道可售：" in text)
-
-
-def _change_type(cur_status, prev_status, is_anomaly=0,
-                 cur_raw_text=None, prev_raw_text=None):
-    """根据前后申购状态判定变化类型(用于近期变化看板分类着色)。
-
-    旧快照只有 F10 基金规则；新快照首次加入产品页渠道可售标记时，属于
-    “首次纳入渠道监控”，不能误称为刚刚发生的停售。
-    """
-    if (_has_channel_sale_evidence(cur_raw_text)
-            and not _has_channel_sale_evidence(prev_raw_text)):
-        ct = "首次纳入渠道监控"
-    elif cur_status == "暂不销售" and prev_status != "暂不销售":
+def _change_type(cur_status, prev_status, is_anomaly=0):
+    """根据前后申购状态判定变化类型(用于近期变化看板分类着色)。"""
+    if cur_status == "暂不销售" and prev_status != "暂不销售":
         ct = "停售"
     elif prev_status == "暂不销售" and cur_status != "暂不销售":
         ct = "恢复销售"
@@ -647,7 +717,6 @@ def _stale_cutoff(now=None):
 @app.get("/api/qdii")
 def list_qdii(q: str = Query(default=""),
               quick: str = Query(default=""),
-              status: str = Query(default=""),
               purchase_status: str = Query(default=""),
               sale_status: str = Query(default=""),
               limit_state: str = Query(default=""),
@@ -658,7 +727,7 @@ def list_qdii(q: str = Query(default=""),
               offset: int = Query(default=0, ge=0)):
     """个人场外人民币 QDII 列表及代销/基金公司官网当前信息。
 
-    返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
+    返回 total_count(匹配总数,不含分页)与 items(当前页)。
     """
     # 测试和 bootstrap 会直接调用端点函数；此时未显式传入的 FastAPI Query
     # 默认值不是字符串，先归一化为公开 API 的空筛选语义。
@@ -672,11 +741,6 @@ def list_qdii(q: str = Query(default=""),
         "q.subscribe_status, q.daily_limit_yuan, q.daily_limit_raw, "
         "q.purchase_status, q.sale_status, q.limit_state, "
         "q.observed_at AS collected_at, q.is_anomaly, q.quality, q.channel, "
-        "gf.source AS gf_source, gf.channel AS gf_channel, gf.subscribe_status AS gf_status, "
-        "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw, "
-        "gf.purchase_status AS gf_purchase_status, gf.sale_status AS gf_sale_status, "
-        "gf.limit_state AS gf_limit_state, "
-        "gf.observed_at AS gf_observed_at, gf.quality AS gf_quality, "
         "oa.title AS announcement_title, oa.announcement_date, oa.url AS announcement_url, "
         "CASE WHEN q.observed_at IS NULL THEN 0 WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale"
     )
@@ -694,11 +758,6 @@ def list_qdii(q: str = Query(default=""),
         filter_params += [f"%{name}%" for name in quick_names]
     elif quick:
         filters.append("0")
-    if status == "无数据":
-        filters.append("q.subscribe_status IS NULL")
-    elif status:
-        filters.append("q.subscribe_status=?")
-        filter_params.append(status)
     for field, value, allowed in (
             ("purchase_status", purchase_status,
              {"purchasable", "suspended", "unknown"}),
@@ -714,14 +773,14 @@ def list_qdii(q: str = Query(default=""),
         "anomaly": "q.is_anomaly=1",
         "stale": "q.observed_at IS NOT NULL AND q.observed_at<?",
         "conflict": (
-            "gf.subscribe_status IS NOT NULL AND "
+            "gf.subscribe_status IS NOT NULL AND gf.channel=q.channel AND "
             "(q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
             "OR q.subscribe_status IS NOT gf.subscribe_status)"
         ),
         "valid": (
             "q.subscribe_status IS NOT NULL AND q.quality='confirmed' "
             "AND q.is_anomaly=0 AND q.observed_at>=? AND NOT "
-            "(gf.subscribe_status IS NOT NULL AND "
+            "(gf.subscribe_status IS NOT NULL AND gf.channel=q.channel AND "
             "(q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
             "OR q.subscribe_status IS NOT gf.subscribe_status))"
         ),
@@ -767,15 +826,34 @@ def list_qdii(q: str = Query(default=""),
         rows = [dict(r) for r in conn.execute(
             f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ? OFFSET ?",
             [cutoff] + select_params + [limit, offset]).fetchall()]
+        official_rule_map = _official_rules_for_codes(
+            conn, [row["code"] for row in rows]
+        )
     for row in rows:
+        row["official_rules"] = official_rule_map.get(row["code"], [])
+        for rule in row["official_rules"]:
+            rule["comparison_note"], rule["comparison_kind"] = _comparison_note(
+                row.get("subscribe_status"), row.get("daily_limit_yuan"),
+                rule.get("subscribe_status"), rule.get("daily_limit_yuan"),
+                rule.get("source"), rule.get("channel_scope"),
+            )
+        row["official_direct_rule"] = next(
+            (rule for rule in row["official_rules"]
+             if rule.get("channel_scope") == "direct_online"),
+            None,
+        )
+        primary_rule = row["official_rules"][0] if row["official_rules"] else None
         row["comparison_note"], row["comparison_kind"] = _comparison_note(
             row.get("subscribe_status"), row.get("daily_limit_yuan"),
-            row.get("gf_status"), row.get("gf_limit"),
-            row.get("gf_source"), row.get("gf_channel"))
+            primary_rule.get("subscribe_status") if primary_rule else None,
+            primary_rule.get("daily_limit_yuan") if primary_rule else None,
+            primary_rule.get("source") if primary_rule else None,
+            primary_rule.get("channel_scope") if primary_rule else None,
+        )
         flags = []
         if row.get("is_anomaly"):
             flags.append("anomaly")
-        if row.get("comparison_kind") == "different":
+        if row.get("comparison_kind") == "conflict":
             flags.append("conflict")
         if row.get("is_stale"):
             flags.append("stale")
@@ -788,7 +866,6 @@ def list_qdii(q: str = Query(default=""),
         row["quality_flags"] = flags
         row["data_quality"] = flags[0]
     return {
-        "total": len(rows),
         "total_count": total_count,
         "limit": limit,
         "offset": offset,
@@ -818,7 +895,17 @@ def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
             "WHERE fund_code=? AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1",
             (code,),
         ).fetchone()
+        official_rules = _official_rules_for_codes(conn, [code]).get(code, [])
+    if not announcement and official_rules:
+        rule = official_rules[0]
+        if rule.get("evidence_url"):
+            announcement = {
+                "title": rule.get("evidence_title"),
+                "announcement_date": rule.get("announced_at"),
+                "url": rule.get("evidence_url"),
+            }
     return {"fund": dict(fund), "history": [dict(r) for r in history],
+            "official_rules": official_rules,
             "announcement": dict(announcement) if announcement else None}
 
 
@@ -852,6 +939,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
             "WHERE fund_code=? AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1",
             (code,),
         ).fetchone()
+        official_rules = _official_rules_for_codes(conn, [code]).get(code, [])
     latest = {r["source"]: dict(r) for r in current}
     cutoff = _stale_cutoff()
     for source, snap in latest.items():
@@ -862,22 +950,35 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         )
     # 来源差异提示：明确区分渠道状态与仅公开额度的官网字段。
     em = latest.get(SOURCE_EASTMONEY)
-    gf, gf_src = None, None
-    for src, snap in latest.items():
-        if src != SOURCE_EASTMONEY:
-            gf, gf_src = snap, src
-            break
+    gf = official_rules[0] if official_rules else None
+    gf_src = gf.get("source") if gf else None
     verdict, verdict_kind = _comparison_note(
         em.get("subscribe_status") if em else None,
         em.get("daily_limit_yuan") if em else None,
         gf.get("subscribe_status") if gf else None,
         gf.get("daily_limit_yuan") if gf else None,
         gf_src,
-        gf.get("channel") if gf else None,
+        gf.get("channel_scope") if gf else None,
     )
+    for rule in official_rules:
+        rule["comparison_note"], rule["comparison_kind"] = _comparison_note(
+            em.get("subscribe_status") if em else None,
+            em.get("daily_limit_yuan") if em else None,
+            rule.get("subscribe_status"), rule.get("daily_limit_yuan"),
+            rule.get("source"), rule.get("channel_scope"),
+        )
+    if not announcement and official_rules:
+        rule = official_rules[0]
+        if rule.get("evidence_url"):
+            announcement = {
+                "title": rule.get("evidence_title"),
+                "announcement_date": rule.get("announced_at"),
+                "url": rule.get("evidence_url"),
+            }
     return {"fund": dict(fund), "latest": latest, "verdict": verdict,
             "verdict_kind": verdict_kind,
             "history": [dict(r) for r in rows],
+            "official_rules": official_rules,
             "announcement": dict(announcement) if announcement else None}
 
 
@@ -932,7 +1033,6 @@ def dashboard():
             f"SELECT f.code, f.name, f.share_class, "
             "cur.subscribe_status AS cur_status, cur.daily_limit_yuan AS cur_limit, "
             "prev.subscribe_status AS prev_status, prev.daily_limit_yuan AS prev_limit, "
-            "cur.raw_text AS cur_raw_text, prev.raw_text AS prev_raw_text, "
             "cur.daily_limit_raw AS cur_limit_raw, cur.is_anomaly AS cur_anomaly, "
             "cur.collected_at "
             "FROM funds f "
@@ -957,41 +1057,52 @@ def dashboard():
             "ORDER BY q.collected_at DESC LIMIT 30"
         ).fetchall()
 
-        # 来源差异：天天基金代销与基金公司官网公开信息不同。
-        cross = conn.execute(
-            f"SELECT f.code, f.name, f.share_class, "
-            f"q.subscribe_status AS em_status, q.daily_limit_yuan AS em_limit, "
-            f"gf.source AS gf_source, gf.channel AS gf_channel, "
-            f"gf.subscribe_status AS gf_status, gf.daily_limit_yuan AS gf_limit, "
-            f"gf.daily_limit_raw AS gf_limit_raw, q.observed_at AS collected_at "
+        # 来源差异：统一合并官网接口观测与公告正文规则，再按渠道口径解释。
+        cross_funds = conn.execute(
+            f"SELECT f.code,f.name,f.share_class,q.subscribe_status AS em_status,"
+            f"q.daily_limit_yuan AS em_limit,q.observed_at AS collected_at "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
-            f"{_official_join('gf')} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
-            f"AND gf.subscribe_status IS NOT NULL "
-            f"AND (q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
-            f"     OR q.subscribe_status IS NOT gf.subscribe_status) "
-            f"ORDER BY f.code LIMIT 50",
+            "AND q.subscribe_status IS NOT NULL ORDER BY f.code",
             (SOURCE_EASTMONEY,),
         ).fetchall()
+        cross_rule_map = _official_rules_for_codes(
+            conn, [row["code"] for row in cross_funds]
+        )
     recent_changes = []
     for r in changes:
         d = dict(r)
         d["change_type"] = _change_type(
-            d.get("cur_status"), d.get("prev_status"), d.get("cur_anomaly"),
-            d.get("cur_raw_text"), d.get("prev_raw_text"))
-        d.pop("cur_raw_text", None)
-        d.pop("prev_raw_text", None)
+            d.get("cur_status"), d.get("prev_status"), d.get("cur_anomaly"))
         recent_changes.append(d)
     cross_check = []
-    for r in cross:
+    for r in cross_funds:
         d = dict(r)
+        rules = cross_rule_map.get(d["code"], [])
+        if not rules:
+            continue
+        official = rules[0]
+        if (d.get("em_status") == official.get("subscribe_status")
+                and d.get("em_limit") == official.get("daily_limit_yuan")):
+            continue
+        d.update({
+            "official_source": official.get("source"),
+            "official_channel": official.get("channel_scope"),
+            "official_status": official.get("subscribe_status"),
+            "official_limit": official.get("daily_limit_yuan"),
+            "official_limit_raw": official.get("daily_limit_raw"),
+            "official_effective_at": official.get("effective_at"),
+            "official_evidence_url": official.get("evidence_url"),
+        })
         d["comparison_note"], d["comparison_kind"] = _comparison_note(
-            d.get("em_status"), d.get("em_limit"), d.get("gf_status"),
-            d.get("gf_limit"), d.get("gf_source"), d.get("gf_channel"))
+            d.get("em_status"), d.get("em_limit"), d.get("official_status"),
+            d.get("official_limit"), d.get("official_source"),
+            d.get("official_channel"))
         cross_check.append(d)
+        if len(cross_check) >= 50:
+            break
     return {
         "top_explicit_limits": [dict(r) for r in top],
-        "top_buyable": [dict(r) for r in top],
         "recent_changes": recent_changes,
         "anomalies": [dict(r) for r in anomaly],
         "cross_check": cross_check,
@@ -1069,6 +1180,12 @@ def stats():
             f"FROM quota_current q JOIN funds f ON f.code=q.fund_code "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"GROUP BY q.source ORDER BY latest DESC").fetchall()
+        official_src_rows = conn.execute(
+            f"SELECT r.source,COUNT(DISTINCT r.fund_code) AS count,"
+            f"MAX(r.observed_at) AS latest FROM official_quota_rules r "
+            f"JOIN funds f ON f.code=r.fund_code "
+            f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY r.source"
+        ).fetchall()
         # 各源最近一次采集运行记录(成功/失败数),取每个 task 的最新一条
         run_rows = conn.execute(
             "SELECT task, status, success, no_data, fail, finished_at FROM collect_log cl "
@@ -1100,8 +1217,21 @@ def stats():
             "SELECT COUNT(*),MAX(announcement_date) FROM official_announcements WHERE relevant=1"
         ).fetchone()
     run_by_source = {_TASK_TO_SOURCE.get(r["task"]): r for r in run_rows}
+    source_summary = {r["source"]: dict(r) for r in src_rows}
+    for r in official_src_rows:
+        current = source_summary.get(r["source"])
+        if current:
+            current["count"] = max(current["count"], r["count"])
+            current["latest"] = max(
+                (value for value in (current["latest"], r["latest"]) if value),
+                default=None,
+            )
+        else:
+            source_summary[r["source"]] = dict(r)
     sources = []
-    for r in src_rows:
+    for r in sorted(
+        source_summary.values(), key=lambda item: item["latest"] or "", reverse=True
+    ):
         run = run_by_source.get(r["source"])
         sources.append({
             "source": r["source"],
@@ -1135,7 +1265,7 @@ def bootstrap():
         "stats": stats(),
         "dashboard": dashboard(),
         "qdii": list_qdii(
-            q="", quick="", status="", share_class="",
+            q="", quick="", share_class="",
             purchase_status="", sale_status="", limit_state="", data_quality="",
             sort="buyable", limit=20, offset=0,
         ),

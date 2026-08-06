@@ -71,27 +71,35 @@ def fetch_efunds_status(code, session=None):
 def parse_efunds(data):
     """解析易方达状态 JSON, 取网上直销渠道。
 
-    返回 dict(subscribe_status, daily_limit_yuan, daily_limit_raw, raw_text);
+    返回申购、渠道、限额三个语义维度及原始证据；
     data 为 None 或无渠道时返回"无数据"。
     """
     if not data or not isinstance(data, dict):
         return {"subscribe_status": "无数据", "daily_limit_yuan": None,
-                "daily_limit_raw": None, "raw_text": ""}
+                "daily_limit_raw": None, "raw_text": "",
+                "purchase_status": "unknown", "sale_status": "unknown",
+                "limit_state": "unknown"}
     if data.get("status") != 1:
         return {"subscribe_status": "无数据", "daily_limit_yuan": None,
-                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False)}
+                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False),
+                "purchase_status": "unknown", "sale_status": "unknown",
+                "limit_state": "unknown"}
 
     d = data.get("data") or {}
     individual = d.get("individual") or []
     if not individual:
         return {"subscribe_status": "无数据", "daily_limit_yuan": None,
-                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False)}
+                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False),
+                "purchase_status": "unknown", "sale_status": "unknown",
+                "limit_state": "unknown"}
 
     # 只接受网上直销；缺失时不能把“非直销机构”误标成官网直销。
     ch = next((x for x in individual if x.get("agencyName") == _DIRECT_CHANNEL), None)
     if ch is None:
         return {"subscribe_status": "无数据", "daily_limit_yuan": None,
-                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False)}
+                "daily_limit_raw": None, "raw_text": json.dumps(data, ensure_ascii=False),
+                "purchase_status": "unknown", "sale_status": "unknown",
+                "limit_state": "unknown"}
     raw_text = json.dumps(ch, ensure_ascii=False)
 
     sub = ch.get("subscription")
@@ -99,7 +107,9 @@ def parse_efunds(data):
 
     if not sub:  # 暂停申购
         return {"subscribe_status": "暂停申购", "daily_limit_yuan": 0.0,
-                "daily_limit_raw": None, "raw_text": raw_text}
+                "daily_limit_raw": None, "raw_text": raw_text,
+                "purchase_status": "suspended", "sale_status": "on_sale",
+                "limit_state": "not_applicable"}
 
     if limit_str:
         m = _LIMIT_RE.search(limit_str)
@@ -108,13 +118,19 @@ def parse_efunds(data):
             unit = m.group(2) or "元"
             limit_yuan = num * UNIT_MULTIPLIER.get(unit, 1)
             return {"subscribe_status": "限大额", "daily_limit_yuan": limit_yuan,
-                    "daily_limit_raw": limit_str, "raw_text": raw_text}
+                    "daily_limit_raw": limit_str, "raw_text": raw_text,
+                    "purchase_status": "purchasable", "sale_status": "on_sale",
+                    "limit_state": "known_amount"}
         return {"subscribe_status": "限大额", "daily_limit_yuan": None,
-                "daily_limit_raw": limit_str, "raw_text": raw_text}
+                "daily_limit_raw": limit_str, "raw_text": raw_text,
+                "purchase_status": "purchasable", "sale_status": "on_sale",
+                "limit_state": "unknown"}
 
     # subscription=True 且无限额 -> 开放申购
     return {"subscribe_status": "开放申购", "daily_limit_yuan": None,
-            "daily_limit_raw": None, "raw_text": raw_text}
+            "daily_limit_raw": None, "raw_text": raw_text,
+            "purchase_status": "purchasable", "sale_status": "on_sale",
+            "limit_state": "not_stated"}
 
 
 def get_efunds_codes():

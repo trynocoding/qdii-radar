@@ -117,16 +117,6 @@ def collect_announcements(codes=None, interval=CSRC_EID_INTERVAL, run_id=None):
                 continue
             fetched_at = now_bjt()
             with get_conn() as conn:
-                # 规则收紧后回查既有元数据，旧版本误收的管理人/ETF 申赎公告降级为不相关。
-                existing = conn.execute(
-                    "SELECT id,title FROM official_announcements WHERE fund_code=? AND source=?",
-                    (code, SOURCE_CSRC_EID),
-                ).fetchall()
-                for old in existing:
-                    conn.execute(
-                        "UPDATE official_announcements SET relevant=? WHERE id=?",
-                        (int(_is_relevant_title(old["title"])), old["id"]),
-                    )
                 for item in items:
                     conn.execute(
                         "INSERT INTO official_announcements "

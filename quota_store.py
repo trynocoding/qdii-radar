@@ -11,7 +11,7 @@ VALID_LIMIT_STATES = {"known_amount", "not_stated", "not_applicable", "unknown"}
 
 
 def now_bjt():
-    """返回兼容旧库的北京时间无时区 ISO 字符串。"""
+    """返回数据库统一使用的北京时间无时区 ISO 字符串。"""
     return datetime.now(BJT).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
@@ -55,41 +55,20 @@ def _quality(parsed):
     return "confirmed"
 
 
-def _semantic_fields(parsed, channel):
-    """把兼容的旧状态转换为申购、渠道和限额三个正交维度。"""
-    legacy = parsed.get("subscribe_status")
-    purchase_status = parsed.get("purchase_status")
-    if purchase_status not in VALID_PURCHASE_STATUSES:
-        if legacy in {"开放申购", "限大额"}:
-            purchase_status = "purchasable"
-        elif legacy == "暂停申购":
-            purchase_status = "suspended"
-        else:
-            purchase_status = "unknown"
-
-    sale_status = parsed.get("sale_status")
-    if sale_status not in VALID_SALE_STATUSES:
-        if legacy == "暂不销售":
-            sale_status = "not_sold"
-        elif channel == "direct_online":
-            sale_status = "on_sale"
-        else:
-            sale_status = "unknown"
-
-    limit_state = parsed.get("limit_state")
-    if sale_status == "not_sold":
-        limit_state = "not_applicable"
-    elif limit_state not in VALID_LIMIT_STATES:
-        amount = parsed.get("daily_limit_yuan")
-        if amount is not None and amount > 0:
-            limit_state = "known_amount"
-        elif purchase_status == "suspended":
-            limit_state = "not_applicable"
-        elif legacy == "开放申购":
-            limit_state = "not_stated"
-        else:
-            limit_state = "unknown"
-    return purchase_status, sale_status, limit_state
+def _semantic_fields(parsed):
+    """校验采集器直接给出的三个正交业务维度，不做状态猜测。"""
+    fields = (
+        ("purchase_status", VALID_PURCHASE_STATUSES),
+        ("sale_status", VALID_SALE_STATUSES),
+        ("limit_state", VALID_LIMIT_STATES),
+    )
+    values = []
+    for name, allowed in fields:
+        value = parsed.get(name)
+        if value not in allowed:
+            raise ValueError(f"额度解析结果缺少有效的 {name}")
+        values.append(value)
+    return tuple(values)
 
 
 def _anomaly(previous, new_limit):
@@ -110,7 +89,7 @@ def _save_observation_with_conn(
         raise ValueError("无效的额度解析结果")
     channel = channel or source_channel(source)
     quality = _quality(parsed)
-    purchase_status, sale_status, limit_state = _semantic_fields(parsed, channel)
+    purchase_status, sale_status, limit_state = _semantic_fields(parsed)
     observed_at = observed_at or now_bjt()
     key = (code, source, channel, investor_type, operation)
 

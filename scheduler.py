@@ -14,6 +14,9 @@ from collectors.guangfa import collect_gf, get_gf_codes  # noqa: E402
 from collectors.bosera import collect_bosera, get_bosera_codes  # noqa: E402
 from collectors.efunds import collect_efunds, get_efunds_codes  # noqa: E402
 from collectors.announcements import collect_announcements  # noqa: E402
+from collectors.official_rules import (  # noqa: E402
+    supported_announcement_count, sync_supported_official_rules,
+)
 from db import prune_analytics, prune_history  # noqa: E402
 from config import (  # noqa: E402
     ANALYTICS_AGGREGATE_RETENTION_DAYS, ANALYTICS_DETAIL_RETENTION_DAYS,
@@ -115,6 +118,16 @@ def job_announcements():
               "官方公告采集")
 
 
+def job_official_rules():
+    """将已支持的官方公告正文解析为份额级额度规则。"""
+    total = supported_announcement_count()
+    _run_task(
+        "official_rules", SOURCE_CSRC_EID, total,
+        lambda run_id: sync_supported_official_rules(),
+        "官方公告规则解析",
+    )
+
+
 def job_maintenance():
     snapshots, logs = prune_history()
     log.info("历史清理完成: 快照%d 运行日志%d", snapshots, logs)
@@ -152,9 +165,10 @@ def start_scheduler():
     sched.add_job(job_quota_efunds, CronTrigger(day_of_week="mon-fri", hour="10-15", minute=45))
     # 官方公告元数据每日低频采集；访问明细每日清理，业务历史仍按周清理。
     sched.add_job(job_announcements, CronTrigger(day_of_week="mon-fri", hour=8, minute=35))
+    sched.add_job(job_official_rules, CronTrigger(day_of_week="mon-fri", hour=8, minute=55))
     sched.add_job(job_analytics_maintenance, CronTrigger(hour=3, minute=10))
     sched.add_job(job_maintenance, CronTrigger(day_of_week="sun", hour=3, minute=20))
-    log.info("调度器已启动: 公告8:35, 清单9:30, 限额10:05, 广发10:35, 博时10:40, 易方达10:45")
+    log.info("调度器已启动: 公告8:35, 公告规则8:55, 清单9:30, 限额10:05, 广发10:35, 博时10:40, 易方达10:45")
     try:
         sched.start()
     except (KeyboardInterrupt, SystemExit):
@@ -206,6 +220,15 @@ def run_once_announcements(limit=None):
         lambda run_id: collect_announcements(codes, run_id=run_id), "官方公告采集")
 
 
+def run_once_official_rules():
+    total = supported_announcement_count()
+    return _run_task(
+        "official_rules", SOURCE_CSRC_EID, total,
+        lambda run_id: sync_supported_official_rules(),
+        "官方公告规则解析",
+    )
+
+
 def run_once_fund_list():
     total, qdii = _run_fund_list()
     print(f"基金清单更新: 共{total}只, QDII {qdii}只")
@@ -215,9 +238,9 @@ if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser(description="QDII额度调度器")
     p.add_argument("cmd", choices=["serve", "quota", "gfquota", "boseraquota", "efundsquota",
-                                   "fundlist", "announcements", "maintenance"],
+                                   "fundlist", "announcements", "officialrules", "maintenance"],
                    nargs="?", default="serve",
-                   help="serve=启动定时; quota=代销; gfquota/boseraquota=官网公开限额; efundsquota=官网直销; fundlist=更新清单; announcements=官方公告; maintenance=历史清理")
+                   help="serve=启动定时; quota=代销; gfquota/boseraquota=官网公开限额; efundsquota=官网直销; fundlist=更新清单; announcements=官方公告; officialrules=解析已支持公告正文; maintenance=历史清理")
     p.add_argument("--limit", type=int, help="quota/gfquota/announcements 时仅处理前 N 只")
     args = p.parse_args()
 
@@ -238,5 +261,7 @@ if __name__ == "__main__":
             run_once_fund_list()
         elif args.cmd == "announcements":
             run_once_announcements(args.limit)
+        elif args.cmd == "officialrules":
+            run_once_official_rules()
         elif args.cmd == "maintenance":
             job_maintenance()

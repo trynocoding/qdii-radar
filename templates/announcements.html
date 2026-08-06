@@ -19,7 +19,7 @@
   <table><thead><tr><th>日期</th><th>基金</th><th>公告标题</th></tr></thead><tbody id="rows"></tbody></table>
   <div class="pager"><button class="btn" id="prev" type="button">上一页</button><button class="btn" id="next" type="button">下一页</button></div>
 </div>
-<p class="note">公告仅作为公开证据索引；标题不会被自动推断为适用渠道、个人限额或业务生效时间。</p>
+<p class="note">公告仅作为公开证据索引；标题不会被自动推断为额度。只有已验证版式且正文明确给出份额代码、金额、生效时间和适用口径时，才会生成结构化规则；实际规则仍以公告原文为准。</p>
 <script>
 const size=50;let page=1,total=0;const esc=s=>(s||'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));const safeUrl=value=>{try{const u=new URL(value);return u.protocol==='http:'&&u.hostname==='eid.csrc.gov.cn'&&u.pathname.startsWith('/fund/')?u.href:''}catch(e){return''}};
 async function load(target=1){page=target;const q=document.getElementById('q').value.trim();const p=new URLSearchParams({q,limit:String(size),offset:String((page-1)*size)});const response=await fetch('/api/announcements?'+p);if(!response.ok)return;const data=await response.json();total=data.total_count||0;document.getElementById('meta').textContent=`共 ${total} 条 · 第 ${page}/${Math.max(1,Math.ceil(total/size))} 页`;document.getElementById('rows').innerHTML=(data.items||[]).map(i=>{const url=safeUrl(i.url);const title=url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>`:esc(i.title);return `<tr><td>${esc(i.announcement_date||'-')}</td><td><span class="code">${esc(i.fund_code)}</span> ${esc(i.name||'')}</td><td>${title}</td></tr>`}).join('')||'<tr><td colspan="3">暂无结果</td></tr>';document.getElementById('prev').disabled=page<=1;document.getElementById('next').disabled=page*size>=total}

@@ -1,4 +1,4 @@
-"""SQLite 数据库 schema、幂等迁移与连接管理。"""
+"""SQLite 数据库 schema 与连接管理。"""
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -110,10 +110,45 @@ CREATE TABLE IF NOT EXISTS official_announcements (
     operation         TEXT,
     subscribe_status  TEXT,
     daily_limit_yuan  REAL,
-    fetched_at        TEXT NOT NULL
+    fetched_at        TEXT NOT NULL,
+    parsed_at         TEXT,
+    parse_status      TEXT,
+    parser_version    INTEGER,
+    parse_message     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_announcement_fund_date
     ON official_announcements(fund_code, announcement_date DESC);
+
+-- 从官方公告正文提取的份额级规则。公告主代码与实际适用份额不是一一对应，
+-- 因此独立保存目标代码、渠道范围、业务口径和生效时间，不回写代销观测。
+CREATE TABLE IF NOT EXISTS official_quota_rules (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    announcement_id   INTEGER NOT NULL,
+    fund_code         TEXT NOT NULL,
+    manager           TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    channel_scope     TEXT NOT NULL,
+    scope_note        TEXT,
+    investor_type     TEXT NOT NULL DEFAULT 'all',
+    operation         TEXT NOT NULL DEFAULT 'subscription',
+    limit_period      TEXT NOT NULL DEFAULT 'daily',
+    aggregation       TEXT,
+    purchase_status   TEXT NOT NULL,
+    limit_state       TEXT NOT NULL,
+    daily_limit_yuan  REAL,
+    daily_limit_raw   TEXT,
+    effective_at      TEXT,
+    announced_at      TEXT,
+    evidence_title    TEXT NOT NULL,
+    evidence_url      TEXT NOT NULL,
+    rule_text         TEXT,
+    observed_at       TEXT NOT NULL,
+    quality           TEXT NOT NULL DEFAULT 'confirmed',
+    parser_version    INTEGER NOT NULL,
+    UNIQUE(announcement_id, fund_code, channel_scope, investor_type, operation)
+);
+CREATE INDEX IF NOT EXISTS idx_official_rule_fund_effective
+    ON official_quota_rules(fund_code, effective_at DESC, announcement_id DESC);
 
 -- 第一方访问统计：不保存原始 IP、完整 UA 或完整 referrer URL。
 CREATE TABLE IF NOT EXISTS analytics_visitor_day (
@@ -152,153 +187,8 @@ CREATE INDEX IF NOT EXISTS idx_analytics_dimension_day
 """
 
 
-def _migrate(conn):
-    """对已存在的库做字段迁移(幂等)"""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(funds)")}
-    if "currency" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN currency TEXT")
-    if "share_class" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN share_class TEXT")
-    if "manager" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN manager TEXT")
-    if "trade_mode" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN trade_mode TEXT DEFAULT 'otc'")
-    if "active" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN active INTEGER DEFAULT 1")
-    if "last_seen_at" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN last_seen_at TEXT")
-    if "eid_fund_id" not in cols:
-        conn.execute("ALTER TABLE funds ADD COLUMN eid_fund_id TEXT")
-
-    snap_cols = {r[1] for r in conn.execute("PRAGMA table_info(quota_snapshots)")}
-    for name, ddl in {
-        "run_id": "INTEGER",
-        "channel": "TEXT",
-        "investor_type": "TEXT DEFAULT 'individual'",
-        "operation": "TEXT DEFAULT 'subscription'",
-        "observed_at": "TEXT",
-        "quality": "TEXT DEFAULT 'confirmed'",
-        "purchase_status": "TEXT DEFAULT 'unknown'",
-        "sale_status": "TEXT DEFAULT 'unknown'",
-        "limit_state": "TEXT DEFAULT 'unknown'",
-    }.items():
-        if name not in snap_cols:
-            conn.execute(f"ALTER TABLE quota_snapshots ADD COLUMN {name} {ddl}")
-
-    current_cols = {r[1] for r in conn.execute("PRAGMA table_info(quota_current)")}
-    for name, ddl in {
-        "purchase_status": "TEXT NOT NULL DEFAULT 'unknown'",
-        "sale_status": "TEXT NOT NULL DEFAULT 'unknown'",
-        "limit_state": "TEXT NOT NULL DEFAULT 'unknown'",
-    }.items():
-        if name not in current_cols:
-            conn.execute(f"ALTER TABLE quota_current ADD COLUMN {name} {ddl}")
-
-    log_cols = {r[1] for r in conn.execute("PRAGMA table_info(collect_log)")}
-    if "source" not in log_cols:
-        conn.execute("ALTER TABLE collect_log ADD COLUMN source TEXT")
-    if "no_data" not in log_cols:
-        conn.execute("ALTER TABLE collect_log ADD COLUMN no_data INTEGER DEFAULT 0")
-
-    # 历史数据兼容：ETF 联接仍是场外基金；纯 ETF 归为场内并从产品主视图排除。
-    conn.execute(
-        "UPDATE funds SET trade_mode=CASE "
-        "WHEN UPPER(name) LIKE '%ETF%' AND name NOT LIKE '%联接%' THEN 'exchange' "
-        "ELSE 'otc' END"
-    )
-    conn.execute("UPDATE funds SET active=1 WHERE active IS NULL")
-    conn.execute("UPDATE funds SET last_seen_at=updated_at WHERE last_seen_at IS NULL")
-    conn.execute("UPDATE quota_snapshots SET channel=CASE WHEN source='eastmoney' "
-                 "THEN 'distributor' ELSE 'direct_online' END WHERE channel IS NULL")
-    # 广发/博时来源只公开额度字段，响应没有渠道和可售标记；纠正旧版本将其
-    # 误标为网上直销的记录。空限额字段也不能据此推断为“开放申购”。
-    conn.execute(
-        "DELETE FROM quota_current WHERE source IN ('guangfa','bosera') "
-        "AND channel='direct_online' AND EXISTS (SELECT 1 FROM quota_current q2 "
-        "WHERE q2.fund_code=quota_current.fund_code AND q2.source=quota_current.source "
-        "AND q2.channel='official_public' AND q2.investor_type=quota_current.investor_type "
-        "AND q2.operation=quota_current.operation)"
-    )
-    conn.execute(
-        "UPDATE quota_current SET channel='official_public' "
-        "WHERE source IN ('guangfa','bosera') AND channel='direct_online'"
-    )
-    conn.execute(
-        "UPDATE quota_snapshots SET channel='official_public' "
-        "WHERE source IN ('guangfa','bosera') AND channel='direct_online'"
-    )
-    conn.execute(
-        "UPDATE quota_snapshots SET subscribe_status='无数据',quality='no_data' "
-        "WHERE source IN ('guangfa','bosera') AND subscribe_status='开放申购'"
-    )
-    conn.execute(
-        "DELETE FROM quota_current "
-        "WHERE source IN ('guangfa','bosera') AND subscribe_status='开放申购'"
-    )
-    conn.execute("UPDATE quota_snapshots SET observed_at=collected_at WHERE observed_at IS NULL")
-    conn.execute("UPDATE quota_snapshots SET quality=CASE "
-                 "WHEN subscribe_status='无数据' THEN 'no_data' "
-                 "WHEN subscribe_status='未知' OR (subscribe_status='限大额' AND daily_limit_yuan IS NULL) "
-                 "THEN 'partial' ELSE 'confirmed' END")
-
-    # 将旧版单字段状态保守回填为正交语义。无法从历史证据确认的维度保持 unknown，
-    # 不因字段为空而猜测渠道在售或确认无限额。
-    for table in ("quota_snapshots", "quota_current"):
-        conn.execute(
-            f"UPDATE {table} SET purchase_status=CASE "
-            "WHEN subscribe_status IN ('开放申购','限大额') THEN 'purchasable' "
-            "WHEN subscribe_status='暂停申购' THEN 'suspended' "
-            "WHEN subscribe_status='暂不销售' AND "
-            "     (raw_text LIKE '%基金申购规则：%开放申购%' "
-            "      OR raw_text LIKE '%基金申购规则：%限大额%') THEN 'purchasable' "
-            "WHEN subscribe_status='暂不销售' AND "
-            "     raw_text LIKE '%基金申购规则：%暂停申购%' THEN 'suspended' "
-            "ELSE 'unknown' END "
-            "WHERE purchase_status IS NULL OR purchase_status='unknown'"
-        )
-        conn.execute(
-            f"UPDATE {table} SET sale_status=CASE "
-            "WHEN raw_text LIKE '%fundIsSale=false%' "
-            "  OR raw_text LIKE '%天天基金渠道可售：否%' THEN 'not_sold' "
-            "WHEN raw_text LIKE '%fundIsSale=true%' "
-            "  OR raw_text LIKE '%天天基金渠道可售：是%' THEN 'on_sale' "
-            "WHEN channel='direct_online' THEN 'on_sale' "
-            "ELSE 'unknown' END "
-            "WHERE sale_status IS NULL OR sale_status='unknown'"
-        )
-        conn.execute(
-            f"UPDATE {table} SET limit_state=CASE "
-            "WHEN sale_status='not_sold' THEN 'not_applicable' "
-            "WHEN daily_limit_yuan>0 THEN 'known_amount' "
-            "WHEN purchase_status='suspended' THEN 'not_applicable' "
-            "WHEN purchase_status='purchasable' AND subscribe_status='开放申购' "
-            "THEN 'not_stated' "
-            "ELSE 'unknown' END "
-            "WHERE limit_state IS NULL OR limit_state='unknown'"
-        )
-
-    # 为旧库建立当前状态；只补不存在的键，避免覆盖新系统的最新观测时间。
-    conn.execute(
-        "INSERT OR IGNORE INTO quota_current "
-        "(fund_code,source,channel,investor_type,operation,subscribe_status,"
-        " daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly,"
-        " purchase_status,sale_status,limit_state) "
-        "SELECT q.fund_code,q.source,COALESCE(q.channel,CASE WHEN q.source='eastmoney' "
-        "THEN 'distributor' ELSE 'direct_online' END),'individual','subscription',"
-        "q.subscribe_status,q.daily_limit_yuan,q.daily_limit_raw,q.raw_text,"
-        "COALESCE(q.observed_at,q.collected_at),q.run_id,COALESCE(q.quality,'confirmed'),q.is_anomaly,"
-        "COALESCE(q.purchase_status,'unknown'),COALESCE(q.sale_status,'unknown'),"
-        "COALESCE(q.limit_state,'unknown') "
-        "FROM quota_snapshots q WHERE q.id=(SELECT q2.id FROM quota_snapshots q2 "
-        "WHERE q2.fund_code=q.fund_code AND q2.source=q.source "
-        "ORDER BY q2.collected_at DESC,q2.id DESC LIMIT 1) "
-        "AND q.subscribe_status NOT IN ('无数据','未知') "
-        "AND NOT (q.subscribe_status='限大额' AND q.daily_limit_yuan IS NULL)"
-    )
-
-
-def _create_performance_indexes(conn):
-    """创建依赖迁移后字段的查询索引。"""
+def _create_query_indexes(conn):
+    """创建当前 schema 的查询索引。"""
     conn.executescript(
         """
         CREATE INDEX IF NOT EXISTS idx_current_source_scope_fund
@@ -311,6 +201,8 @@ def _create_performance_indexes(conn):
                              sale_status, limit_state, daily_limit_yuan DESC, fund_code);
         CREATE INDEX IF NOT EXISTS idx_announcement_latest
             ON official_announcements(fund_code, relevant, announcement_date DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_official_rule_fund_effective
+            ON official_quota_rules(fund_code, effective_at DESC, announcement_id DESC);
         CREATE INDEX IF NOT EXISTS idx_funds_public_scope
             ON funds(is_qdii, active, trade_mode, currency, code);
         """
@@ -336,7 +228,7 @@ def _close_thread_read_connection():
 
 @contextmanager
 def _process_init_lock(path):
-    """跨 Uvicorn worker 串行化 schema 迁移。"""
+    """跨 Uvicorn worker 串行化 schema 初始化。"""
     lock_path = Path(f"{path}.init.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a", encoding="utf-8") as lock_file:
@@ -348,7 +240,7 @@ def _process_init_lock(path):
 
 
 def init_db():
-    """初始化数据库，并把迁移与 WAL 配置移出请求热路径。"""
+    """按当前 schema 初始化数据库；开发期旧库应直接重建。"""
     global _initialized, _initialized_path
     path = str(DB_PATH)
     with _init_lock:
@@ -363,8 +255,7 @@ def init_db():
                 conn.execute("PRAGMA wal_autocheckpoint=1000")
                 conn.execute("PRAGMA journal_size_limit=67108864")
                 conn.executescript(SCHEMA)
-                _migrate(conn)
-                _create_performance_indexes(conn)
+                _create_query_indexes(conn)
                 conn.execute("PRAGMA optimize")
         _initialized = True
         _initialized_path = path

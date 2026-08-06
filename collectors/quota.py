@@ -101,8 +101,7 @@ def apply_sale_status(parsed, is_sale):
 def parse_trade_status(html):
     """从 jbgk 页解析交易状态。
 
-    返回 dict(subscribe_status, daily_limit_yuan, daily_limit_raw, raw_text)，
-    解析失败返回 None。
+    返回申购、渠道、限额三个语义维度及原始证据，解析失败返回 None。
 
     语义:
       daily_limit_yuan = 0   -> 暂停申购
@@ -140,6 +139,9 @@ def parse_trade_status(html):
                 "daily_limit_yuan": None,
                 "daily_limit_raw": None,
                 "raw_text": "(该份额页面无交易状态字段)",
+                "purchase_status": "unknown",
+                "sale_status": "unknown",
+                "limit_state": "unknown",
             }
         return None
 
@@ -160,11 +162,25 @@ def parse_trade_status(html):
     else:
         status, limit_yuan, limit_raw = "未知", None, None
 
+    purchase_status = (
+        "purchasable" if status in {"开放申购", "限大额"}
+        else "suspended" if status == "暂停申购"
+        else "unknown"
+    )
+    limit_state = (
+        "known_amount" if limit_yuan is not None and limit_yuan > 0
+        else "not_applicable" if purchase_status == "suspended"
+        else "not_stated" if status == "开放申购"
+        else "unknown"
+    )
     return {
         "subscribe_status": status,
         "daily_limit_yuan": limit_yuan,
         "daily_limit_raw": limit_raw,
         "raw_text": text,
+        "purchase_status": purchase_status,
+        "sale_status": "unknown",
+        "limit_state": limit_state,
     }
 
 

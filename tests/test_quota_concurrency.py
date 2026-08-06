@@ -13,11 +13,15 @@ from tests.db_case import TemporaryDatabaseCase
 
 
 def parsed(status="开放申购"):
+    purchase_status = "purchasable" if status != "暂停申购" else "suspended"
     return {
         "subscribe_status": status,
         "daily_limit_yuan": None,
         "daily_limit_raw": None,
         "raw_text": status,
+        "purchase_status": purchase_status,
+        "sale_status": "on_sale",
+        "limit_state": "not_stated" if status == "开放申购" else "unknown",
     }
 
 

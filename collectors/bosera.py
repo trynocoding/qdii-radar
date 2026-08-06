@@ -56,15 +56,17 @@ def fetch_bosera_list(session=None):
 def parse_bosera_desc(desc):
     """解析 limitLargeDesc。
 
-    返回 dict(subscribe_status, daily_limit_yuan, daily_limit_raw, raw_text)。
-    语义: 0=暂停, N=限大额上限, None=无数据/未知。
+    返回申购、渠道、限额三个语义维度及原始证据。
+    金额语义: 0=暂停, N=限大额上限, None=无数据/未知。
     """
     raw = desc or ""
     s = raw.strip()
 
     if "暂停" in s:
         return {"subscribe_status": "暂停申购", "daily_limit_yuan": 0.0,
-                "daily_limit_raw": None, "raw_text": raw}
+                "daily_limit_raw": None, "raw_text": raw,
+                "purchase_status": "suspended", "sale_status": "unknown",
+                "limit_state": "not_applicable"}
 
     amounts = _AMOUNT_RE.findall(s)
     if amounts:
@@ -74,17 +76,25 @@ def parse_bosera_desc(desc):
         rmb = [float(n.replace(",", "")) for n, u in selected if u == "元"]
         if rmb:
             return {"subscribe_status": "限大额", "daily_limit_yuan": min(rmb),
-                    "daily_limit_raw": s, "raw_text": raw}
+                    "daily_limit_raw": s, "raw_text": raw,
+                    "purchase_status": "unknown", "sale_status": "unknown",
+                    "limit_state": "known_amount"}
         # 仅美元(人民币份额理论上不应出现)
         return {"subscribe_status": "限大额", "daily_limit_yuan": None,
-                "daily_limit_raw": s, "raw_text": raw}
+                "daily_limit_raw": s, "raw_text": raw,
+                "purchase_status": "unknown", "sale_status": "unknown",
+                "limit_state": "unknown"}
 
     if not s:
         return {"subscribe_status": "无数据", "daily_limit_yuan": None,
-                "daily_limit_raw": None, "raw_text": raw}
+                "daily_limit_raw": None, "raw_text": raw,
+                "purchase_status": "unknown", "sale_status": "unknown",
+                "limit_state": "unknown"}
 
     return {"subscribe_status": "未知", "daily_limit_yuan": None,
-            "daily_limit_raw": s, "raw_text": raw}
+            "daily_limit_raw": s, "raw_text": raw,
+            "purchase_status": "unknown", "sale_status": "unknown",
+            "limit_state": "unknown"}
 
 
 def get_bosera_codes():
