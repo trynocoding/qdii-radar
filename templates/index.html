@@ -224,6 +224,7 @@
   .tag-limit{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-bd);}
   .tag-pause{background:var(--red-bg);color:var(--red);border-color:var(--red-bd);}
   .tag-nodata{background:var(--surface-2);color:var(--text-faint);border-color:var(--border);}
+  .data-state-ok{color:var(--text-faint);font-size:12px;white-space:nowrap;}
   .cls{display:inline-block;min-width:20px;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:700;text-align:center;border:1px solid transparent;}
   .cls-A{background:rgba(79,140,255,.14);color:var(--primary);border-color:rgba(79,140,255,.3);}
   .cls-C{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-bd);}
@@ -232,7 +233,6 @@
   .gf-fill{color:var(--green);font-weight:700;}
   .gf-diff{color:var(--amber);font-weight:600;}
   .official-direct{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;}
-  .official-direct a{font-size:12px;font-weight:500;}
   .src-gf{color:var(--green);font-size:11px;font-weight:600;}
   .src-em{color:var(--primary);font-size:11px;font-weight:600;}
 
@@ -295,7 +295,7 @@
     #list-table tbody td:nth-child(5)::before{content:"天天状态";}
     #list-table tbody td:nth-child(6)::before{content:"天天限额";}
     #list-table tbody td:nth-child(7)::before{content:"官方直销限额";}
-    #list-table tbody td:nth-child(8)::before{content:"质量";}
+    #list-table tbody td:nth-child(8)::before{content:"数据状态";}
     #list-table tbody td:nth-child(9)::before{content:"更新时间";}
     .toolbar input,.toolbar select,.toolbar button{flex:1 1 calc(50% - 5px);min-width:0;}
     .toolbar input[type=text]{flex:1 1 100%;}
@@ -358,9 +358,9 @@
       <option value="not_stated">可申购，限额未披露</option>
       <option value="unknown">限额状态未知</option>
     </select>
-    <select id="data_quality" aria-label="数据质量">
-      <option value="">全部数据质量</option>
-      <option value="valid">有效</option>
+    <select id="data_quality" aria-label="数据状态">
+      <option value="">全部数据状态</option>
+      <option value="valid">正常</option>
       <option value="stale">过期</option>
       <option value="anomaly">异常待复核</option>
       <option value="conflict">来源冲突</option>
@@ -378,7 +378,7 @@
     <button type="button" class="btn" id="search-btn">搜索</button>
     <button type="button" class="btn secondary" id="clear-filters">清除筛选</button>
   </div>
-  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>天天状态</th><th>天天限额</th><th>官方直销限额</th><th>质量</th><th>更新时间</th></tr></thead>
+  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>天天状态</th><th>天天限额</th><th>官方直销限额</th><th title="评价数据时效、完整性和一致性，不代表基金评级">数据状态</th><th>更新时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
   <div class="pager" id="list-pager" aria-label="基金检索分页"></div>
 </div>
@@ -415,6 +415,7 @@
   <div class="panel data-note">
     <h2>数据口径</h2>
     <p>“天天限额”是天天基金渠道锚点；“官方直销限额”只展示基金公司明确标注为网上或电子直销渠道的额度。渠道未注明的公告仅保留在详情中。</p>
+    <p style="margin-top:8px">“数据状态”仅评价数据的时效、完整性和一致性，不是基金评级或投资风险评价。</p>
     <p style="margin-top:8px">“限额未披露”只表示当前公开规则中没有明确金额，不代表无限额。过期、异常或来源冲突的数据不进入明确额度排名。</p>
     <p style="margin-top:8px"><a href="https://github.com/trynocoding/qdii-radar" target="_blank" rel="noopener noreferrer">项目与问题反馈</a></p>
   </div>
@@ -455,10 +456,10 @@ function tiantianStatusTag(i){
   const cls=value==='purchasable'?'tag-open':(value==='suspended'?'tag-pause':'tag-nodata');
   return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
 }
-function qualityTag(i){
-  const labels={valid:'有效',stale:'过期',anomaly:'异常待复核',conflict:'来源冲突',partial:'信息不完整',no_data:'暂无数据'};
+function dataStateTag(i){
+  const labels={valid:'正常',stale:'过期',anomaly:'异常待复核',conflict:'来源冲突',partial:'信息不完整',no_data:'暂无数据'};
   const values=i&&i.quality_flags&&i.quality_flags.length?i.quality_flags:[i&&i.data_quality||(!i||!i.subscribe_status?'no_data':'valid')];
-  return values.map(value=>{const cls=value==='valid'?'tag-open':(value==='stale'||value==='partial'?'tag-limit':(value==='anomaly'||value==='conflict'?'tag-pause':'tag-nodata'));return `<span class="tag ${cls}">${labels[value]||labels.no_data}</span>`}).join(' ');
+  return values.map(value=>{if(value==='valid')return '<span class="data-state-ok" title="数据时效、完整性和一致性检查正常">正常</span>';const cls=value==='stale'||value==='partial'?'tag-limit':(value==='anomaly'||value==='conflict'?'tag-pause':'tag-nodata');return `<span class="tag ${cls}">${labels[value]||labels.no_data}</span>`}).join(' ');
 }
 function fmtYuan(v){
   if(v==null) return '';
@@ -497,10 +498,8 @@ function fmtOfficialDirect(i){
   let amount='限额未披露';
   if(rule.subscribe_status==='暂停申购') amount='暂停申购';
   else if(rule.limit_state==='known_amount'&&rule.daily_limit_yuan!=null) amount=fmtYuan(rule.daily_limit_yuan);
-  const url=safeEvidenceUrl(rule.evidence_url||'');
-  const evidence=url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="查看官方直销限额公告">依据</a>`:'';
   const effective=rule.effective_at?`自 ${fmtDay(rule.effective_at)} 生效`:(rule.observed_at?`获取于 ${fmtTime(rule.observed_at)}`:'');
-  return `<span class="official-direct" title="${esc(effective)}"><strong>${esc(amount)}</strong>${evidence}</span>`;
+  return `<span class="official-direct" title="${esc(effective)}"><strong>${esc(amount)}</strong></span>`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function fullTime(t){ return t? t.replace('T',' ')+' CST' : '暂无时间'; }
@@ -931,7 +930,7 @@ async function search(page=1, prefetched=null){
         <td>${tiantianStatusTag(i)}</td>
         <td class="limit-val">${fmtLimit(i)}</td>
         <td class="limit-val">${fmtOfficialDirect(i)}</td>
-        <td>${qualityTag(i)}</td>
+        <td>${dataStateTag(i)}</td>
         <td class="muted">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
     tbody.dataset.loaded = 'true';
     const total = r.total_count;

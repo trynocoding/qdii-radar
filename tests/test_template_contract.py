@@ -120,9 +120,15 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("官方直销限额", TEMPLATE)
         self.assertIn("i&&i.official_direct_rule", TEMPLATE)
         self.assertNotIn("基金公司公开规则</th>", TEMPLATE)
+        main_formatter = TEMPLATE.split(
+            "function fmtOfficialDirect(i)", 1
+        )[1].split("function fmtTime", 1)[0]
+        self.assertNotIn("safeEvidenceUrl", main_formatter)
+        self.assertNotIn("依据", main_formatter)
         self.assertIn("officialScopeLabel(rule.channel_scope)", TEMPLATE)
         self.assertIn("rule.effective_at", TEMPLATE)
         self.assertIn("safeEvidenceUrl(rule.evidence_url", TEMPLATE)
+        self.assertIn(">查看公告</a>", TEMPLATE)
         self.assertIn("channel_difference", TEMPLATE)
 
     def test_main_table_combines_tiantian_purchase_and_sale_state(self):
@@ -130,6 +136,15 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("function tiantianStatusTag(i)", TEMPLATE)
         self.assertIn("sale==='not_sold'", TEMPLATE)
         self.assertNotIn("<th>申购状态</th><th>天天渠道</th>", TEMPLATE)
+
+    def test_data_state_is_not_presented_as_fund_quality(self):
+        self.assertIn(">数据状态</th>", TEMPLATE)
+        self.assertIn('aria-label="数据状态"', TEMPLATE)
+        self.assertIn("function dataStateTag(i)", TEMPLATE)
+        self.assertIn("数据状态”仅评价数据的时效、完整性和一致性", TEMPLATE)
+        self.assertIn('class="data-state-ok"', TEMPLATE)
+        self.assertNotIn(">质量</th>", TEMPLATE)
+        self.assertNotIn("全部数据质量", TEMPLATE)
 
     def test_analytics_page_attributes_free_geo_database(self):
         self.assertIn('href="https://db-ip.com"', ANALYTICS_TEMPLATE)
