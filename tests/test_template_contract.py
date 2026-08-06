@@ -130,6 +130,14 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("safeEvidenceUrl(rule.evidence_url", TEMPLATE)
         self.assertIn(">查看公告</a>", TEMPLATE)
         self.assertIn("channel_difference", TEMPLATE)
+        self.assertIn("scope==='direct'", TEMPLATE)
+        self.assertIn("scope==='all_channels'", TEMPLATE)
+        self.assertIn("全渠道公告同时适用于直销", TEMPLATE)
+        self.assertIn("zhaoshang:'招商'", TEMPLATE)
+        self.assertIn("morgan:'摩根'", TEMPLATE)
+        self.assertIn("huaan:'华安'", TEMPLATE)
+        self.assertIn("huitianfu:'汇添富'", TEMPLATE)
+        self.assertIn("huatai:'华泰柏瑞'", TEMPLATE)
 
     def test_main_table_combines_tiantian_purchase_and_sale_state(self):
         self.assertIn("<th>天天状态</th><th>天天限额</th>", TEMPLATE)

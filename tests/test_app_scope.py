@@ -250,6 +250,27 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertEqual(item["comparison_kind"], "channel_difference")
         self.assertNotIn("conflict", item["quality_flags"])
 
+    def test_newer_all_channel_rule_is_the_effective_official_direct_rule(self):
+        rules = [
+            {
+                "channel_scope": "direct", "daily_limit_yuan": 300,
+                "effective_at": "2026-07-10", "announced_at": "2026-07-10",
+            },
+            {
+                "channel_scope": "all_channels", "daily_limit_yuan": 10,
+                "effective_at": "2026-07-27", "announced_at": "2026-07-27",
+            },
+        ]
+        selected = app._latest_official_direct_rule(rules)
+        self.assertEqual(selected["channel_scope"], "all_channels")
+        self.assertEqual(selected["daily_limit_yuan"], 10)
+        self.assertEqual(
+            app._comparison_note(
+                "限大额", 100, "限大额", 10, "morgan", "all_channels"
+            )[1],
+            "conflict",
+        )
+
     def test_not_on_sale_comparison_marks_official_sale_status_unknown(self):
         save_observation(
             "000001", "eastmoney", observation("暂不销售", raw="fundIsSale=false"),

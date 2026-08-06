@@ -603,13 +603,34 @@ def _official_rules_for_codes(conn, codes):
         item.pop("announcement_id", None)
         result[item["fund_code"]].append(item)
 
-    scope_order = {"direct_online": 0, "official_public": 1, "unspecified": 2}
+    scope_order = {
+        "direct_online": 0, "direct": 0, "all_channels": 1,
+        "official_public": 2, "unspecified": 3,
+    }
     for items in result.values():
         items.sort(key=lambda item: (
             scope_order.get(item.get("channel_scope"), 3),
             item.get("effective_at") or item.get("observed_at") or "",
         ), reverse=False)
     return result
+
+
+def _latest_official_direct_rule(rules):
+    """选择当前适用于基金公司直销渠道、且生效时间最新的规则。"""
+    candidates = [
+        rule for rule in rules
+        if rule.get("channel_scope") in {
+            "direct_online", "direct", "all_channels",
+        }
+    ]
+    return max(
+        candidates,
+        key=lambda rule: (
+            rule.get("effective_at") or rule.get("observed_at") or "",
+            rule.get("announced_at") or "",
+        ),
+        default=None,
+    )
 
 
 def _comparison_note(em_status, em_limit, official_status, official_limit,
@@ -620,7 +641,13 @@ def _comparison_note(em_status, em_limit, official_status, official_limit,
     if not em_status or not official_status:
         return "仅单一来源", "neutral"
 
-    is_direct = (official_channel == "direct_online"
+    if official_channel == "all_channels":
+        same = em_status == official_status and em_limit == official_limit
+        if same:
+            return "全渠道规则与天天基金一致", "same"
+        return "全渠道规则与天天基金展示不一致", "conflict"
+
+    is_direct = (official_channel in {"direct_online", "direct"}
                  or official_source == SOURCE_EFUNDS)
     if em_status == "暂不销售":
         if is_direct:
@@ -837,12 +864,13 @@ def list_qdii(q: str = Query(default=""),
                 rule.get("subscribe_status"), rule.get("daily_limit_yuan"),
                 rule.get("source"), rule.get("channel_scope"),
             )
-        row["official_direct_rule"] = next(
-            (rule for rule in row["official_rules"]
-             if rule.get("channel_scope") == "direct_online"),
-            None,
+        row["official_direct_rule"] = _latest_official_direct_rule(
+            row["official_rules"]
         )
-        primary_rule = row["official_rules"][0] if row["official_rules"] else None
+        primary_rule = (
+            row["official_direct_rule"]
+            or (row["official_rules"][0] if row["official_rules"] else None)
+        )
         row["comparison_note"], row["comparison_kind"] = _comparison_note(
             row.get("subscribe_status"), row.get("daily_limit_yuan"),
             primary_rule.get("subscribe_status") if primary_rule else None,
@@ -950,7 +978,9 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         )
     # 来源差异提示：明确区分渠道状态与仅公开额度的官网字段。
     em = latest.get(SOURCE_EASTMONEY)
-    gf = official_rules[0] if official_rules else None
+    gf = _latest_official_direct_rule(official_rules)
+    if gf is None and official_rules:
+        gf = official_rules[0]
     gf_src = gf.get("source") if gf else None
     verdict, verdict_kind = _comparison_note(
         em.get("subscribe_status") if em else None,
@@ -1081,7 +1111,7 @@ def dashboard():
         rules = cross_rule_map.get(d["code"], [])
         if not rules:
             continue
-        official = rules[0]
+        official = _latest_official_direct_rule(rules) or rules[0]
         if (d.get("em_status") == official.get("subscribe_status")
                 and d.get("em_limit") == official.get("daily_limit_yuan")):
             continue

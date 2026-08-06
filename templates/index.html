@@ -414,7 +414,7 @@
   <div class="stats" id="stats"></div>
   <div class="panel data-note">
     <h2>数据口径</h2>
-    <p>“天天限额”是天天基金渠道锚点；“官方直销限额”只展示基金公司明确标注为网上或电子直销渠道的额度。渠道未注明的公告仅保留在详情中。</p>
+    <p>“天天限额”是天天基金渠道锚点；“官方直销限额”展示明确适用于基金公司直销的额度。全渠道公告同时适用于直销，因此也会展示；无法确认渠道的公告仅保留在详情中。</p>
     <p style="margin-top:8px">“数据状态”仅评价数据的时效、完整性和一致性，不是基金评级或投资风险评价。</p>
     <p style="margin-top:8px">“限额未披露”只表示当前公开规则中没有明确金额，不代表无限额。过期、异常或来源冲突的数据不进入明确额度排名。</p>
     <p style="margin-top:8px"><a href="https://github.com/trynocoding/qdii-radar" target="_blank" rel="noopener noreferrer">项目与问题反馈</a></p>
@@ -485,9 +485,12 @@ function observationTag(status, limit){
   else label = status==='未知' ? '状态未知' : (status || '暂无有效数据');
   return `<span class="tag ${cls}">${esc(label)}</span>`;
 }
-const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jianxin:'建信', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
+const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', huaan:'华安', yifangda:'易方达', jianxin:'建信', zhaoshang:'招商', morgan:'摩根', wanjia:'万家', huitianfu:'汇添富', baoying:'宝盈', dacheng:'大成', huatai:'华泰柏瑞', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
 function officialScopeLabel(scope){
-  return scope==='direct_online'?'网上直销':(scope==='official_public'?'官网公开规则':'公告未限定渠道');
+  if(scope==='direct_online') return '网上直销';
+  if(scope==='direct') return '基金公司直销';
+  if(scope==='all_channels') return '全渠道规则';
+  return scope==='official_public'?'官网公开规则':'公告未限定渠道';
 }
 function safeEvidenceUrl(value){
   try{const u=new URL(value);return u.protocol==='http:'&&u.hostname==='eid.csrc.gov.cn'&&u.pathname.startsWith('/fund/')?u.href:''}catch(e){return''}
