@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS quota_snapshots (
     investor_type     TEXT DEFAULT 'individual',
     operation         TEXT DEFAULT 'subscription',
     observed_at       TEXT,                -- 单只基金实际观测时间
-    quality           TEXT DEFAULT 'confirmed'
+    quality           TEXT DEFAULT 'confirmed',
+    purchase_status   TEXT DEFAULT 'unknown', -- purchasable/suspended/unknown
+    sale_status       TEXT DEFAULT 'unknown', -- on_sale/not_sold/unknown
+    limit_state       TEXT DEFAULT 'unknown'  -- known_amount/not_stated/not_applicable/unknown
 );
 CREATE INDEX IF NOT EXISTS idx_quota_code_src_time
     ON quota_snapshots(fund_code, source, collected_at);
@@ -67,6 +70,9 @@ CREATE TABLE IF NOT EXISTS quota_current (
     run_id            INTEGER,
     quality           TEXT NOT NULL DEFAULT 'confirmed',
     is_anomaly        INTEGER NOT NULL DEFAULT 0,
+    purchase_status   TEXT NOT NULL DEFAULT 'unknown',
+    sale_status       TEXT NOT NULL DEFAULT 'unknown',
+    limit_state       TEXT NOT NULL DEFAULT 'unknown',
     PRIMARY KEY(fund_code, source, channel, investor_type, operation)
 );
 CREATE INDEX IF NOT EXISTS idx_current_src_time
@@ -172,9 +178,21 @@ def _migrate(conn):
         "operation": "TEXT DEFAULT 'subscription'",
         "observed_at": "TEXT",
         "quality": "TEXT DEFAULT 'confirmed'",
+        "purchase_status": "TEXT DEFAULT 'unknown'",
+        "sale_status": "TEXT DEFAULT 'unknown'",
+        "limit_state": "TEXT DEFAULT 'unknown'",
     }.items():
         if name not in snap_cols:
             conn.execute(f"ALTER TABLE quota_snapshots ADD COLUMN {name} {ddl}")
+
+    current_cols = {r[1] for r in conn.execute("PRAGMA table_info(quota_current)")}
+    for name, ddl in {
+        "purchase_status": "TEXT NOT NULL DEFAULT 'unknown'",
+        "sale_status": "TEXT NOT NULL DEFAULT 'unknown'",
+        "limit_state": "TEXT NOT NULL DEFAULT 'unknown'",
+    }.items():
+        if name not in current_cols:
+            conn.execute(f"ALTER TABLE quota_current ADD COLUMN {name} {ddl}")
 
     log_cols = {r[1] for r in conn.execute("PRAGMA table_info(collect_log)")}
     if "source" not in log_cols:
@@ -223,15 +241,54 @@ def _migrate(conn):
                  "WHEN subscribe_status='未知' OR (subscribe_status='限大额' AND daily_limit_yuan IS NULL) "
                  "THEN 'partial' ELSE 'confirmed' END")
 
+    # 将旧版单字段状态保守回填为正交语义。无法从历史证据确认的维度保持 unknown，
+    # 不因字段为空而猜测渠道在售或确认无限额。
+    for table in ("quota_snapshots", "quota_current"):
+        conn.execute(
+            f"UPDATE {table} SET purchase_status=CASE "
+            "WHEN subscribe_status IN ('开放申购','限大额') THEN 'purchasable' "
+            "WHEN subscribe_status='暂停申购' THEN 'suspended' "
+            "WHEN subscribe_status='暂不销售' AND "
+            "     (raw_text LIKE '%基金申购规则：%开放申购%' "
+            "      OR raw_text LIKE '%基金申购规则：%限大额%') THEN 'purchasable' "
+            "WHEN subscribe_status='暂不销售' AND "
+            "     raw_text LIKE '%基金申购规则：%暂停申购%' THEN 'suspended' "
+            "ELSE 'unknown' END "
+            "WHERE purchase_status IS NULL OR purchase_status='unknown'"
+        )
+        conn.execute(
+            f"UPDATE {table} SET sale_status=CASE "
+            "WHEN raw_text LIKE '%fundIsSale=false%' "
+            "  OR raw_text LIKE '%天天基金渠道可售：否%' THEN 'not_sold' "
+            "WHEN raw_text LIKE '%fundIsSale=true%' "
+            "  OR raw_text LIKE '%天天基金渠道可售：是%' THEN 'on_sale' "
+            "WHEN channel='direct_online' THEN 'on_sale' "
+            "ELSE 'unknown' END "
+            "WHERE sale_status IS NULL OR sale_status='unknown'"
+        )
+        conn.execute(
+            f"UPDATE {table} SET limit_state=CASE "
+            "WHEN sale_status='not_sold' THEN 'not_applicable' "
+            "WHEN daily_limit_yuan>0 THEN 'known_amount' "
+            "WHEN purchase_status='suspended' THEN 'not_applicable' "
+            "WHEN purchase_status='purchasable' AND subscribe_status='开放申购' "
+            "THEN 'not_stated' "
+            "ELSE 'unknown' END "
+            "WHERE limit_state IS NULL OR limit_state='unknown'"
+        )
+
     # 为旧库建立当前状态；只补不存在的键，避免覆盖新系统的最新观测时间。
     conn.execute(
         "INSERT OR IGNORE INTO quota_current "
         "(fund_code,source,channel,investor_type,operation,subscribe_status,"
-        " daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly) "
+        " daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly,"
+        " purchase_status,sale_status,limit_state) "
         "SELECT q.fund_code,q.source,COALESCE(q.channel,CASE WHEN q.source='eastmoney' "
         "THEN 'distributor' ELSE 'direct_online' END),'individual','subscription',"
         "q.subscribe_status,q.daily_limit_yuan,q.daily_limit_raw,q.raw_text,"
-        "COALESCE(q.observed_at,q.collected_at),q.run_id,COALESCE(q.quality,'confirmed'),q.is_anomaly "
+        "COALESCE(q.observed_at,q.collected_at),q.run_id,COALESCE(q.quality,'confirmed'),q.is_anomaly,"
+        "COALESCE(q.purchase_status,'unknown'),COALESCE(q.sale_status,'unknown'),"
+        "COALESCE(q.limit_state,'unknown') "
         "FROM quota_snapshots q WHERE q.id=(SELECT q2.id FROM quota_snapshots q2 "
         "WHERE q2.fund_code=q.fund_code AND q2.source=q.source "
         "ORDER BY q2.collected_at DESC,q2.id DESC LIMIT 1) "
@@ -249,6 +306,9 @@ def _create_performance_indexes(conn):
         CREATE INDEX IF NOT EXISTS idx_current_source_status_limit
             ON quota_current(source, investor_type, operation, subscribe_status,
                              daily_limit_yuan DESC, fund_code);
+        CREATE INDEX IF NOT EXISTS idx_current_source_semantics
+            ON quota_current(source, investor_type, operation, purchase_status,
+                             sale_status, limit_state, daily_limit_yuan DESC, fund_code);
         CREATE INDEX IF NOT EXISTS idx_announcement_latest
             ON official_announcements(fund_code, relevant, announcement_date DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_funds_public_scope

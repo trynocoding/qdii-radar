@@ -13,6 +13,11 @@
 
 不同销售渠道可以执行不同额度，因此界面展示“来源差异”，不把官网规则当作代销数据的补全或真值。广发、博时响应没有销售渠道标记时，页面明确提示“未标明销售渠道”。公告标题也不会被自动推断成结构化额度；缺少个人/渠道/生效范围时保留原文证据并明确显示数据不足。
 
+页面和 API 将观测拆成正交字段：`purchase_status` 表示申购规则，
+`sale_status` 表示对应渠道是否代销，`limit_state` 区分明确金额、来源未披露、
+不适用和未知，`quality`/页面 `data_quality` 表示有效、过期、异常或来源冲突。
+“可申购但限额未披露”不会作为无限额参与金额排序。
+
 ## 本地运行
 
 需要 Python 3.12+：
@@ -45,6 +50,9 @@ QDII_DOCS=1 .venv/bin/python app.py
 - `quota_snapshots` 仅在状态或额度变化时追加，避免小时级重复数据；默认保留两年。
 - `collect_log` 先写 `running` 批次，再记录成功、无数据和失败数，便于发现中断或解析退化。
 - `official_announcements` 是独立证据层，不覆盖渠道实时观测。
+
+首页以“查额度”为默认任务，并将最新变化、来源差异和数据运行说明拆为独立视图；
+`/announcements` 提供可检索的官方公告证据索引，`/analytics` 仍仅供认证后的管理端使用。
 
 采集器位于 `collectors/`，FastAPI 查询层在 `app.py`，APScheduler 调度在 `scheduler.py`，单页界面在 `templates/index.html`。SQLite 使用 WAL，适合单机的一写多读；不要让多个调度器同时写同一个数据库。
 

@@ -5,6 +5,9 @@ from db import get_conn
 
 BJT = timezone(timedelta(hours=8))
 VALID_STATUSES = {"开放申购", "限大额", "暂停申购", "暂不销售", "无数据", "未知"}
+VALID_PURCHASE_STATUSES = {"purchasable", "suspended", "unknown"}
+VALID_SALE_STATUSES = {"on_sale", "not_sold", "unknown"}
+VALID_LIMIT_STATES = {"known_amount", "not_stated", "not_applicable", "unknown"}
 
 
 def now_bjt():
@@ -52,6 +55,43 @@ def _quality(parsed):
     return "confirmed"
 
 
+def _semantic_fields(parsed, channel):
+    """把兼容的旧状态转换为申购、渠道和限额三个正交维度。"""
+    legacy = parsed.get("subscribe_status")
+    purchase_status = parsed.get("purchase_status")
+    if purchase_status not in VALID_PURCHASE_STATUSES:
+        if legacy in {"开放申购", "限大额"}:
+            purchase_status = "purchasable"
+        elif legacy == "暂停申购":
+            purchase_status = "suspended"
+        else:
+            purchase_status = "unknown"
+
+    sale_status = parsed.get("sale_status")
+    if sale_status not in VALID_SALE_STATUSES:
+        if legacy == "暂不销售":
+            sale_status = "not_sold"
+        elif channel == "direct_online":
+            sale_status = "on_sale"
+        else:
+            sale_status = "unknown"
+
+    limit_state = parsed.get("limit_state")
+    if sale_status == "not_sold":
+        limit_state = "not_applicable"
+    elif limit_state not in VALID_LIMIT_STATES:
+        amount = parsed.get("daily_limit_yuan")
+        if amount is not None and amount > 0:
+            limit_state = "known_amount"
+        elif purchase_status == "suspended":
+            limit_state = "not_applicable"
+        elif legacy == "开放申购":
+            limit_state = "not_stated"
+        else:
+            limit_state = "unknown"
+    return purchase_status, sale_status, limit_state
+
+
 def _anomaly(previous, new_limit):
     if not previous or new_limit is None:
         return 0
@@ -70,6 +110,7 @@ def _save_observation_with_conn(
         raise ValueError("无效的额度解析结果")
     channel = channel or source_channel(source)
     quality = _quality(parsed)
+    purchase_status, sale_status, limit_state = _semantic_fields(parsed, channel)
     observed_at = observed_at or now_bjt()
     key = (code, source, channel, investor_type, operation)
 
@@ -93,34 +134,41 @@ def _save_observation_with_conn(
         or previous["subscribe_status"] != parsed.get("subscribe_status")
         or previous["daily_limit_yuan"] != parsed.get("daily_limit_yuan")
         or previous["daily_limit_raw"] != parsed.get("daily_limit_raw")
+        or previous["purchase_status"] != purchase_status
+        or previous["sale_status"] != sale_status
+        or previous["limit_state"] != limit_state
     )
     values = (
         parsed.get("subscribe_status"), parsed.get("daily_limit_yuan"),
         parsed.get("daily_limit_raw"), parsed.get("raw_text"), observed_at,
-        run_id, quality, anomaly,
+        run_id, quality, anomaly, purchase_status, sale_status, limit_state,
     )
     conn.execute(
         "INSERT INTO quota_current "
         "(fund_code,source,channel,investor_type,operation,subscribe_status,"
-        "daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "daily_limit_yuan,daily_limit_raw,raw_text,observed_at,run_id,quality,is_anomaly,"
+        "purchase_status,sale_status,limit_state) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(fund_code,source,channel,investor_type,operation) DO UPDATE SET "
         "subscribe_status=excluded.subscribe_status,daily_limit_yuan=excluded.daily_limit_yuan,"
         "daily_limit_raw=excluded.daily_limit_raw,raw_text=excluded.raw_text,"
         "observed_at=excluded.observed_at,run_id=excluded.run_id,quality=excluded.quality,"
-        "is_anomaly=excluded.is_anomaly",
+        "is_anomaly=excluded.is_anomaly,purchase_status=excluded.purchase_status,"
+        "sale_status=excluded.sale_status,limit_state=excluded.limit_state",
         key + values,
     )
     if semantic_changed:
         conn.execute(
             "INSERT INTO quota_snapshots "
             "(fund_code,source,subscribe_status,daily_limit_yuan,daily_limit_raw,raw_text,"
-            "collected_at,is_anomaly,run_id,channel,investor_type,operation,observed_at,quality) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "collected_at,is_anomaly,run_id,channel,investor_type,operation,observed_at,quality,"
+            "purchase_status,sale_status,limit_state) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (code, source, parsed.get("subscribe_status"),
              parsed.get("daily_limit_yuan"), parsed.get("daily_limit_raw"),
              parsed.get("raw_text"), observed_at, anomaly, run_id, channel,
-             investor_type, operation, observed_at, quality),
+             investor_type, operation, observed_at, quality,
+             purchase_status, sale_status, limit_state),
         )
     return "no_data" if quality == "partial" else "success"
 

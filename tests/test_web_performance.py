@@ -136,9 +136,25 @@ class TestWebPerformancePaths(TemporaryDatabaseCase):
     def test_bootstrap_returns_all_homepage_sections(self):
         result = app.bootstrap()
         self.assertEqual(
-            set(result), {"stats", "dashboard", "trends", "qdii"}
+            set(result), {"stats", "dashboard", "qdii"}
         )
         self.assertEqual(result["qdii"]["items"][0]["code"], "000001")
+
+    def test_announcements_page_and_api_are_public_and_searchable(self):
+        with db.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO official_announcements "
+                "(source_key,fund_code,title,announcement_date,url,fetched_at) "
+                "VALUES ('test','000001','暂停大额申购公告','2026-08-06',"
+                "'http://eid.csrc.gov.cn/fund/test','2026-08-06T12:00:00')"
+            )
+        with TestClient(app.app) as client:
+            page = client.get("/announcements")
+            response = client.get("/api/announcements?q=暂停大额")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("申购相关官方公告", page.text)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"][0]["fund_code"], "000001")
 
     def test_read_connection_is_reused_and_query_only(self):
         with db.get_read_conn() as first:

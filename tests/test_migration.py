@@ -50,7 +50,8 @@ class TestLegacyMigration(unittest.TestCase):
                 with db.get_conn() as conn:
                     modes = dict(conn.execute("SELECT code,trade_mode FROM funds"))
                     current = conn.execute(
-                        "SELECT fund_code,daily_limit_yuan,channel FROM quota_current "
+                        "SELECT fund_code,daily_limit_yuan,channel,purchase_status,"
+                        "sale_status,limit_state FROM quota_current "
                         "ORDER BY fund_code"
                     ).fetchall()
                     qualities = dict(conn.execute(
@@ -62,9 +63,11 @@ class TestLegacyMigration(unittest.TestCase):
                      "000003": "otc", "000004": "otc"},
                 )
                 self.assertEqual(
-                    [(r[0], r[1], r[2]) for r in current],
-                    [("000002", 1000, "distributor"),
-                     ("000004", 100, "official_public")],
+                    [tuple(r) for r in current],
+                    [("000002", 1000, "distributor", "purchasable", "unknown",
+                      "known_amount"),
+                     ("000004", 100, "official_public", "purchasable", "unknown",
+                      "known_amount")],
                 )
                 self.assertEqual(qualities["无数据"], "no_data")
             finally:

@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, urlencode
+from zoneinfo import ZoneInfo
 
 import anyio
 
@@ -53,6 +54,7 @@ app = FastAPI(
 )
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger(__name__)
+BJT = ZoneInfo("Asia/Shanghai")
 
 # ---- 接口限流与进程内序列化响应缓存 ----
 # 每个 Uvicorn worker 独立维护此状态；限额也是每 worker、每 IP 的窗口上限。
@@ -149,6 +151,8 @@ def _cache_ttl(path):
         return int(os.getenv("QDII_CACHE_DASHBOARD_TTL", "60"))
     if path == "/api/trends":
         return int(os.getenv("QDII_CACHE_TRENDS_TTL", "120"))
+    if path == "/api/announcements":
+        return int(os.getenv("QDII_CACHE_ANNOUNCEMENTS_TTL", "120"))
     if path == "/api/qdii":
         return int(os.getenv("QDII_CACHE_LIST_TTL", "30"))
     if path == "/api/analytics/summary":
@@ -334,12 +338,10 @@ _RMB_FILTER = (
     "AND f.active=1 AND f.trade_mode='otc'"
 )
 
-# 常用指数快捷筛选。中文全称同时覆盖基金名称中的常见简称。
+# 非重叠的指数名称快捷筛选；泛关键词继续使用搜索框，避免包含关系误导。
 _QUICK_NAME_FILTERS = {
     "nasdaq100": ("纳斯达克100", "纳指100"),
-    "nasdaq": ("纳斯达克", "纳指"),
     "sp500": ("标普500",),
-    "sp": ("标普",),
 }
 
 # collect_log.task -> quota_current.source 映射(采集任务名 -> 数据源标识)
@@ -350,30 +352,20 @@ _TASK_TO_SOURCE = {
     "quota_efunds": SOURCE_EFUNDS,
 }
 
-# 按申购状态排序权重：开放申购 > 限大额 > 无数据 > 暂停/暂不销售 > 未知
-_STATUS_ORDER = """
-    CASE q.subscribe_status
-        WHEN '开放申购' THEN 0
-        WHEN '限大额'   THEN 1
-        WHEN '无数据'   THEN 2
-        WHEN '暂停申购' THEN 3
-        WHEN '暂不销售' THEN 3
-        ELSE 4 END
-"""
-
-# 可申购额度排序：开放申购视为未见明确上限；暂停/停售不是“0 元额度”，统一靠后；
-# 无可信当前观测最后。有限额度低到高时，先展示真实的正数额度。
+# 额度排序只把明确金额放入数值序；未披露、暂停/停售和无数据依次靠后。
 _LIMIT_ASC_KEY = (
-    "CASE WHEN q.daily_limit_yuan > 0 THEN 0 "
-    "WHEN q.subscribe_status='开放申购' THEN 1 "
-    "WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 2 ELSE 3 END, "
-    "CASE WHEN q.daily_limit_yuan > 0 THEN q.daily_limit_yuan END ASC"
+    "CASE q.limit_state WHEN 'known_amount' THEN 0 WHEN 'not_stated' THEN 1 "
+    "WHEN 'not_applicable' THEN 2 ELSE 3 END, "
+    "CASE WHEN q.daily_limit_yuan > 0 THEN q.daily_limit_yuan END ASC, "
+    "CASE WHEN q.purchase_status='suspended' THEN 0 "
+    "WHEN q.sale_status='not_sold' THEN 1 ELSE 2 END"
 )
 _LIMIT_DESC_KEY = (
-    "CASE WHEN q.subscribe_status='开放申购' THEN 0 "
-    "WHEN q.daily_limit_yuan > 0 THEN 1 "
-    "WHEN q.subscribe_status IN ('暂停申购','暂不销售') THEN 2 ELSE 3 END, "
-    "CASE WHEN q.daily_limit_yuan > 0 THEN q.daily_limit_yuan END DESC"
+    "CASE q.limit_state WHEN 'known_amount' THEN 0 WHEN 'not_stated' THEN 1 "
+    "WHEN 'not_applicable' THEN 2 ELSE 3 END, "
+    "CASE WHEN q.daily_limit_yuan > 0 THEN q.daily_limit_yuan END DESC, "
+    "CASE WHEN q.purchase_status='suspended' THEN 0 "
+    "WHEN q.sale_status='not_sold' THEN 1 ELSE 2 END"
 )
 
 
@@ -396,7 +388,7 @@ def _csp(nonce):
 
 def _load_html_templates():
     templates = {}
-    for name in ("index.html", "analytics.html", "privacy.html"):
+    for name in ("index.html", "analytics.html", "privacy.html", "announcements.html"):
         with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as f:
             templates[name] = re.sub(
                 r"<script\b", '<script nonce="__CSP_NONCE__"', f.read()
@@ -427,6 +419,11 @@ def analytics_page():
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy_page():
     return _html_template("privacy.html")
+
+
+@app.get("/announcements", response_class=HTMLResponse)
+def announcements_page():
+    return _html_template("announcements.html")
 
 
 def _same_origin(request, origin):
@@ -547,8 +544,8 @@ def _comparison_note(em_status, em_limit, official_status, official_limit,
                  or official_source == SOURCE_EFUNDS)
     if em_status == "暂不销售":
         if is_direct:
-            return "天天基金暂不销售；网上直销状态见右列", "different"
-        return "天天基金暂不销售；官网规则未标明销售渠道", "uncertain"
+            return "天天基金渠道不代销；网上直销状态见右列", "different"
+        return "天天基金渠道不代销；官网规则未标明销售渠道", "uncertain"
 
     same = em_status == official_status and em_limit == official_limit
     if is_direct:
@@ -591,11 +588,11 @@ def _change_type(cur_status, prev_status, is_anomaly=0,
     """根据前后申购状态判定变化类型(用于近期变化看板分类着色)。
 
     旧快照只有 F10 基金规则；新快照首次加入产品页渠道可售标记时，属于
-    “首次确认渠道状态”，不能误称为刚刚发生的停售。
+    “首次纳入渠道监控”，不能误称为刚刚发生的停售。
     """
     if (_has_channel_sale_evidence(cur_raw_text)
             and not _has_channel_sale_evidence(prev_raw_text)):
-        ct = "首次确认渠道状态"
+        ct = "首次纳入渠道监控"
     elif cur_status == "暂不销售" and prev_status != "暂不销售":
         ct = "停售"
     elif prev_status == "暂不销售" and cur_status != "暂不销售":
@@ -615,26 +612,46 @@ def _change_type(cur_status, prev_status, is_anomaly=0,
     return ct
 
 
-def _stale_cutoff(conn):
-    """主源本轮基准时间 − 过期阈值。早于此时间的观测视为本轮未成功采集。
+def _previous_weekday(day):
+    day -= timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
 
-    以主源 MAX(collected_at) 为基准而非当前时间:scheduler 仅交易时段每小时采一轮,
-    用当前时间会在收盘/夜间把全库误判为过期。返回 ISO 字符串(可与 observed_at 字典序比较);
-    主源无数据时返回 None(此时 CASE 中 < NULL 为假,is_stale 恒为 0)。
-    """
-    row = conn.execute(
-        f"SELECT MAX(q.observed_at) FROM quota_current q JOIN funds f ON f.code=q.fund_code "
-        f"WHERE q.source=? AND f.is_qdii=1 AND {_RMB_FILTER}",
-        (SOURCE_EASTMONEY,)).fetchone()
-    if not row or not row[0]:
-        return None
-    return (datetime.fromisoformat(row[0]) - timedelta(minutes=STALE_THRESHOLD_MINUTES)).isoformat(timespec="seconds")
+
+def _expected_main_run(now=None):
+    """返回北京时间下最近一个应完成的主源调度点（工作日 10:05-15:05）。"""
+    current = now or datetime.now(BJT)
+    if current.tzinfo is not None:
+        current = current.astimezone(BJT).replace(tzinfo=None)
+    run_day = current.date()
+    if run_day.weekday() >= 5:
+        run_day = _previous_weekday(run_day)
+        return datetime.combine(run_day, datetime.min.time()).replace(hour=15, minute=5)
+    if (current.hour, current.minute) < (10, 5):
+        run_day = _previous_weekday(run_day)
+        return datetime.combine(run_day, datetime.min.time()).replace(hour=15, minute=5)
+    hour = min(current.hour, 15)
+    if current.hour <= 15 and current.minute < 5:
+        hour -= 1
+    return datetime.combine(run_day, datetime.min.time()).replace(hour=hour, minute=5)
+
+
+def _stale_cutoff(now=None):
+    """按调度预期而非库内最新记录计算过期线，能识别整套采集器停摆。"""
+    return (_expected_main_run(now) - timedelta(
+        minutes=STALE_THRESHOLD_MINUTES
+    )).isoformat(timespec="seconds")
 
 
 @app.get("/api/qdii")
 def list_qdii(q: str = Query(default=""),
               quick: str = Query(default=""),
               status: str = Query(default=""),
+              purchase_status: str = Query(default=""),
+              sale_status: str = Query(default=""),
+              limit_state: str = Query(default=""),
+              data_quality: str = Query(default=""),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
               limit: int = Query(default=20, ge=1, le=100),
@@ -643,12 +660,22 @@ def list_qdii(q: str = Query(default=""),
 
     返回 total_count(匹配总数,不含分页)与 items(当前页);total 为 items 条数,向后兼容。
     """
+    # 测试和 bootstrap 会直接调用端点函数；此时未显式传入的 FastAPI Query
+    # 默认值不是字符串，先归一化为公开 API 的空筛选语义。
+    purchase_status = purchase_status if isinstance(purchase_status, str) else ""
+    sale_status = sale_status if isinstance(sale_status, str) else ""
+    limit_state = limit_state if isinstance(limit_state, str) else ""
+    data_quality = data_quality if isinstance(data_quality, str) else ""
+    cutoff = _stale_cutoff()
     select_cols = (
         "f.code, f.name, f.type, f.currency, f.share_class, "
         "q.subscribe_status, q.daily_limit_yuan, q.daily_limit_raw, "
-        "q.observed_at AS collected_at, q.is_anomaly, q.quality, "
+        "q.purchase_status, q.sale_status, q.limit_state, "
+        "q.observed_at AS collected_at, q.is_anomaly, q.quality, q.channel, "
         "gf.source AS gf_source, gf.channel AS gf_channel, gf.subscribe_status AS gf_status, "
         "gf.daily_limit_yuan AS gf_limit, gf.daily_limit_raw AS gf_limit_raw, "
+        "gf.purchase_status AS gf_purchase_status, gf.sale_status AS gf_sale_status, "
+        "gf.limit_state AS gf_limit_state, "
         "gf.observed_at AS gf_observed_at, gf.quality AS gf_quality, "
         "oa.title AS announcement_title, oa.announcement_date, oa.url AS announcement_url, "
         "CASE WHEN q.observed_at IS NULL THEN 0 WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale"
@@ -665,11 +692,44 @@ def list_qdii(q: str = Query(default=""),
     if quick_names:
         filters.append("(" + " OR ".join("f.name LIKE ?" for _ in quick_names) + ")")
         filter_params += [f"%{name}%" for name in quick_names]
+    elif quick:
+        filters.append("0")
     if status == "无数据":
         filters.append("q.subscribe_status IS NULL")
     elif status:
         filters.append("q.subscribe_status=?")
         filter_params.append(status)
+    for field, value, allowed in (
+            ("purchase_status", purchase_status,
+             {"purchasable", "suspended", "unknown"}),
+            ("sale_status", sale_status, {"on_sale", "not_sold", "unknown"}),
+            ("limit_state", limit_state,
+             {"known_amount", "not_stated", "not_applicable", "unknown"})):
+        if value in allowed:
+            filters.append(f"q.{field}=?")
+            filter_params.append(value)
+    quality_filters = {
+        "no_data": "q.subscribe_status IS NULL",
+        "partial": "q.quality='partial'",
+        "anomaly": "q.is_anomaly=1",
+        "stale": "q.observed_at IS NOT NULL AND q.observed_at<?",
+        "conflict": (
+            "gf.subscribe_status IS NOT NULL AND "
+            "(q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
+            "OR q.subscribe_status IS NOT gf.subscribe_status)"
+        ),
+        "valid": (
+            "q.subscribe_status IS NOT NULL AND q.quality='confirmed' "
+            "AND q.is_anomaly=0 AND q.observed_at>=? AND NOT "
+            "(gf.subscribe_status IS NOT NULL AND "
+            "(q.daily_limit_yuan IS NOT gf.daily_limit_yuan "
+            "OR q.subscribe_status IS NOT gf.subscribe_status))"
+        ),
+    }
+    if data_quality in quality_filters:
+        filters.append(quality_filters[data_quality])
+        if data_quality in {"stale", "valid"}:
+            filter_params.append(cutoff)
     if share_class:
         sc = "-" if share_class == "无" else share_class
         filters.append("f.share_class=?")
@@ -681,27 +741,28 @@ def list_qdii(q: str = Query(default=""),
             f"{_announcement_join('oa')}" + where_sql)
     select_params = [SOURCE_EASTMONEY] + filter_params
 
-    # COUNT 不读取返回列；无状态筛选时也不需要 quota_current。
-    count_base = "FROM funds f "
-    count_params = list(filter_params)
-    if status:
-        count_base += _latest_join(SOURCE_EASTMONEY) + " "
-        count_params.insert(0, SOURCE_EASTMONEY)
-    count_base += where_sql
+    count_base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+                  f"{_official_join('gf')}" + where_sql)
+    count_params = [SOURCE_EASTMONEY] + filter_params
 
     order = {
-        "buyable": f"{_STATUS_ORDER}, q.daily_limit_yuan DESC, f.code ASC",
+        "buyable": (
+            "CASE WHEN q.purchase_status='purchasable' AND q.sale_status='on_sale' "
+            "THEN 0 WHEN q.purchase_status='purchasable' THEN 1 "
+            "WHEN q.purchase_status='suspended' THEN 2 ELSE 3 END, "
+            "CASE q.limit_state WHEN 'known_amount' THEN 0 WHEN 'not_stated' THEN 1 "
+            "ELSE 2 END, q.daily_limit_yuan DESC, f.code ASC"
+        ),
         "limit_desc": f"{_LIMIT_DESC_KEY}, f.code ASC",
         "limit_asc": f"{_LIMIT_ASC_KEY}, f.code ASC",
         "code_asc": "f.code ASC",
         "name_asc": "f.name ASC, f.code ASC",
         "recent": "q.observed_at DESC, f.code ASC",
-    }.get(sort, f"{_STATUS_ORDER}, q.daily_limit_yuan DESC, f.code ASC")
+    }.get(sort, "f.code ASC")
 
     with get_read_conn() as conn:
-        cutoff = _stale_cutoff(conn)
         total_count = conn.execute(
-            f"SELECT COUNT(*) {count_base}", count_params
+            f"SELECT COUNT(DISTINCT f.code) {count_base}", count_params
         ).fetchone()[0]
         rows = [dict(r) for r in conn.execute(
             f"SELECT {select_cols} {base} ORDER BY {order} LIMIT ? OFFSET ?",
@@ -711,6 +772,21 @@ def list_qdii(q: str = Query(default=""),
             row.get("subscribe_status"), row.get("daily_limit_yuan"),
             row.get("gf_status"), row.get("gf_limit"),
             row.get("gf_source"), row.get("gf_channel"))
+        flags = []
+        if row.get("is_anomaly"):
+            flags.append("anomaly")
+        if row.get("comparison_kind") == "different":
+            flags.append("conflict")
+        if row.get("is_stale"):
+            flags.append("stale")
+        if row.get("quality") == "partial":
+            flags.append("partial")
+        if not row.get("subscribe_status"):
+            flags.append("no_data")
+        if not flags:
+            flags.append("valid")
+        row["quality_flags"] = flags
+        row["data_quality"] = flags[0]
     return {
         "total": len(rows),
         "total_count": total_count,
@@ -731,8 +807,9 @@ def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
         if not fund:
             return JSONResponse({"error": "基金不存在"}, status_code=404)
         history = conn.execute(
-            "SELECT subscribe_status, daily_limit_yuan, daily_limit_raw, "
-            "collected_at, is_anomaly FROM quota_snapshots "
+            "SELECT subscribe_status,purchase_status,sale_status,limit_state,"
+            "daily_limit_yuan,daily_limit_raw,collected_at,is_anomaly,quality "
+            "FROM quota_snapshots "
             "WHERE fund_code=? AND source=? ORDER BY collected_at DESC LIMIT 50",
             (code, SOURCE_EASTMONEY),
         ).fetchall()
@@ -757,14 +834,16 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
             return JSONResponse({"error": "基金不存在"}, status_code=404)
         current = conn.execute(
             "SELECT source,channel,subscribe_status,daily_limit_yuan,daily_limit_raw,"
+            "purchase_status,sale_status,limit_state,"
             "observed_at AS collected_at,is_anomaly,quality FROM quota_current "
             "WHERE fund_code=? AND investor_type='individual' AND operation='subscription' "
             "ORDER BY observed_at DESC",
             (code,),
         ).fetchall()
         rows = conn.execute(
-            "SELECT source, subscribe_status, daily_limit_yuan, daily_limit_raw, "
-            "collected_at, is_anomaly FROM quota_snapshots "
+            "SELECT source,subscribe_status,purchase_status,sale_status,limit_state,"
+            "daily_limit_yuan,daily_limit_raw,collected_at,is_anomaly,quality "
+            "FROM quota_snapshots "
             "WHERE fund_code=? ORDER BY collected_at DESC LIMIT 100",
             (code,),
         ).fetchall()
@@ -774,6 +853,13 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
             (code,),
         ).fetchone()
     latest = {r["source"]: dict(r) for r in current}
+    cutoff = _stale_cutoff()
+    for source, snap in latest.items():
+        snap["is_stale"] = int(
+            source == SOURCE_EASTMONEY
+            and bool(snap.get("collected_at"))
+            and snap["collected_at"] < cutoff
+        )
     # 来源差异提示：明确区分渠道状态与仅公开额度的官网字段。
     em = latest.get(SOURCE_EASTMONEY)
     gf, gf_src = None, None
@@ -795,21 +881,51 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
             "announcement": dict(announcement) if announcement else None}
 
 
+@app.get("/api/announcements")
+def list_announcements(q: str = Query(default=""),
+                       limit: int = Query(default=50, ge=1, le=100),
+                       offset: int = Query(default=0, ge=0)):
+    """返回可追溯的申购相关官方公告元数据，不从标题猜测额度。"""
+    filters = ["oa.relevant=1"]
+    params = []
+    if q:
+        filters.append("(oa.fund_code LIKE ? OR f.name LIKE ? OR oa.title LIKE ?)")
+        keyword = f"%{q}%"
+        params.extend((keyword, keyword, keyword))
+    where_sql = " WHERE " + " AND ".join(filters)
+    base = "FROM official_announcements oa LEFT JOIN funds f ON f.code=oa.fund_code"
+    with get_read_conn() as conn:
+        total = conn.execute(
+            f"SELECT COUNT(*) {base}{where_sql}", params
+        ).fetchone()[0]
+        rows = conn.execute(
+            "SELECT oa.fund_code,f.name,oa.title,oa.announcement_date,oa.url,"
+            f"oa.fetched_at {base}{where_sql} "
+            "ORDER BY oa.announcement_date DESC,oa.id DESC LIMIT ? OFFSET ?",
+            params + [limit, offset],
+        ).fetchall()
+    return {"total_count": total, "limit": limit, "offset": offset,
+            "items": [dict(row) for row in rows]}
+
+
 @app.get("/api/dashboard")
 def dashboard():
-    """看板：可买额度 TOP + 近期变化 + 异常(均限人民币非后端份额)"""
+    """看板：明确额度 TOP + 近期变化 + 异常(均限人民币非后端份额)。"""
     with get_read_conn() as conn:
-        cutoff = _stale_cutoff(conn)
+        cutoff = _stale_cutoff()
         top = conn.execute(
             f"SELECT f.code, f.name, f.share_class, q.subscribe_status, "
             f"q.daily_limit_yuan, q.daily_limit_raw, q.observed_at AS collected_at, "
-            f"q.quality, CASE WHEN q.observed_at IS NULL THEN 0 "
+            f"q.purchase_status,q.sale_status,q.limit_state,q.quality, "
+            f"CASE WHEN q.observed_at IS NULL THEN 0 "
             f"WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale "
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
-            f"AND q.subscribe_status IN ('开放申购','限大额') "
-            f"ORDER BY {_STATUS_ORDER}, q.daily_limit_yuan DESC LIMIT 20",
-            (cutoff, SOURCE_EASTMONEY),
+            f"AND q.purchase_status='purchasable' AND q.sale_status='on_sale' "
+            f"AND q.limit_state='known_amount' AND q.daily_limit_yuan>0 "
+            f"AND q.quality='confirmed' AND q.is_anomaly=0 AND q.observed_at>=? "
+            f"ORDER BY q.daily_limit_yuan DESC,f.code LIMIT 20",
+            (cutoff, SOURCE_EASTMONEY, cutoff),
         ).fetchall()
 
         changes = conn.execute(
@@ -874,6 +990,7 @@ def dashboard():
             d.get("gf_limit"), d.get("gf_source"), d.get("gf_channel"))
         cross_check.append(d)
     return {
+        "top_explicit_limits": [dict(r) for r in top],
         "top_buyable": [dict(r) for r in top],
         "recent_changes": recent_changes,
         "anomalies": [dict(r) for r in anomaly],
@@ -938,6 +1055,7 @@ def trends():
 @app.get("/api/stats")
 def stats():
     with get_read_conn() as conn:
+        stale_cutoff = _stale_cutoff()
         total_qdii = conn.execute(
             f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}").fetchone()[0]
         # 主源(代销)最近成功时间:反映主列表数据真实新鲜度,不再取全库跨源 MAX
@@ -960,6 +1078,18 @@ def stats():
             f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             "GROUP BY COALESCE(q.subscribe_status,'无数据') ORDER BY c DESC",
+            (SOURCE_EASTMONEY,),
+        ).fetchall()
+        purchase_dist = conn.execute(
+            f"SELECT COALESCE(q.purchase_status,'unknown') AS value,COUNT(*) AS c "
+            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY value ORDER BY c DESC",
+            (SOURCE_EASTMONEY,),
+        ).fetchall()
+        limit_dist = conn.execute(
+            f"SELECT COALESCE(q.limit_state,'unknown') AS value,COUNT(*) AS c "
+            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY value ORDER BY c DESC",
             (SOURCE_EASTMONEY,),
         ).fetchall()
         cls = conn.execute(
@@ -986,8 +1116,12 @@ def stats():
     return {
         "total_qdii": total_qdii,
         "latest_collect": latest,
+        "expected_main_run": _expected_main_run().isoformat(timespec="seconds"),
+        "main_is_stale": not latest or latest < stale_cutoff,
         "sources": sources,
         "status_dist": [dict(r) for r in dist],
+        "purchase_status_dist": [dict(r) for r in purchase_dist],
+        "limit_state_dist": [dict(r) for r in limit_dist],
         "share_class_dist": [dict(r) for r in cls],
         "official_announcements": announcement_stats[0],
         "latest_announcement": announcement_stats[1],
@@ -1000,9 +1134,9 @@ def bootstrap():
     return {
         "stats": stats(),
         "dashboard": dashboard(),
-        "trends": trends(),
         "qdii": list_qdii(
             q="", quick="", status="", share_class="",
+            purchase_status="", sale_status="", limit_state="", data_quality="",
             sort="buyable", limit=20, offset=0,
         ),
     }

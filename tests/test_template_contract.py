@@ -8,17 +8,23 @@ TEMPLATE = (
 ANALYTICS_TEMPLATE = (
     Path(__file__).resolve().parent.parent / "templates" / "analytics.html"
 ).read_text(encoding="utf-8")
+PRIVACY_TEMPLATE = (
+    Path(__file__).resolve().parent.parent / "templates" / "privacy.html"
+).read_text(encoding="utf-8")
+ANNOUNCEMENTS_TEMPLATE = (
+    Path(__file__).resolve().parent.parent / "templates" / "announcements.html"
+).read_text(encoding="utf-8")
 
 
 class TestSearchTemplateContract(unittest.TestCase):
     def test_common_index_quick_filters_are_available(self):
         for key, label in (
                 ("nasdaq100", "纳斯达克100"),
-                ("nasdaq", "纳斯达克"),
-                ("sp500", "标普500"),
-                ("sp", "标普")):
+                ("sp500", "标普500")):
             self.assertIn(f'data-quick="{key}"', TEMPLATE)
             self.assertIn(f">{label}</button>", TEMPLATE)
+        self.assertNotIn('data-quick="nasdaq"', TEMPLATE)
+        self.assertNotIn('data-quick="sp"', TEMPLATE)
 
     def test_search_controls_refresh_without_inline_handlers(self):
         self.assertNotIn('onclick="search()"', TEMPLATE)
@@ -30,6 +36,7 @@ class TestSearchTemplateContract(unittest.TestCase):
             "document.getElementById('search-btn').addEventListener('click', ()=>search())",
             TEMPLATE,
         )
+        self.assertIn('id="clear-filters"', TEMPLATE)
 
     def test_search_refresh_keeps_existing_rows_until_response_arrives(self):
         self.assertIn("const hasRenderedResults = tbody.dataset.loaded === 'true'", TEMPLATE)
@@ -47,19 +54,20 @@ class TestSearchTemplateContract(unittest.TestCase):
 
     def test_status_and_sort_labels_explain_real_semantics(self):
         for text in (
-                "开放（未见日限额）",
-                "天天基金暂不销售",
-                "无可信数据",
-                "可申购额度 高→低",
+                "可申购",
+                "天天基金渠道不代销",
+                "暂无有效数据",
+                "明确额度 高→低",
                 "有限额度 低→高",
                 "最近更新"):
             self.assertIn(text, TEMPLATE)
 
     def test_lists_have_independent_pagination(self):
         for pager_id in (
-                "list-pager", "top-pager", "changes-pager",
+                "list-pager", "changes-pager",
                 "anomaly-pager", "cross-pager"):
             self.assertIn(f'id="{pager_id}"', TEMPLATE)
+        self.assertNotIn('id="top-pager"', TEMPLATE)
         self.assertIn("const SEARCH_PAGE_SIZE = 20", TEMPLATE)
         self.assertIn("offset:String(offset)", TEMPLATE)
         self.assertIn("const DASHBOARD_PAGE_SIZE = 10", TEMPLATE)
@@ -90,11 +98,38 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("fetch('/api/bootstrap')", TEMPLATE)
         self.assertIn("loadStats(r.stats)", TEMPLATE)
         self.assertIn("loadDashboard(r.dashboard)", TEMPLATE)
-        self.assertIn("Promise.allSettled([loadStats(), loadDashboard()", TEMPLATE)
+        self.assertIn(
+            "Promise.allSettled([loadStats(), loadDashboard(), search()])", TEMPLATE
+        )
+        self.assertNotIn("loadTrends(r.trends)", TEMPLATE)
+
+    def test_homepage_is_search_first_and_has_trust_contract(self):
+        self.assertLess(TEMPLATE.index('id="view-quota"'), TEMPLATE.index('id="stats"'))
+        for label in ("查额度", "最新变化", "来源差异", "数据说明"):
+            self.assertIn(f">{label}</button>", TEMPLATE)
+        self.assertIn("本网站不构成投资建议", TEMPLATE)
+        self.assertIn('rel="canonical"', TEMPLATE)
+        self.assertIn('property="og:title"', TEMPLATE)
+
+    def test_detail_uses_native_button_and_expansion_state(self):
+        self.assertIn("data-detail-button aria-expanded=", TEMPLATE)
+        self.assertIn("trigger.setAttribute('aria-controls'", TEMPLATE)
+        self.assertNotIn('<tr class="data-row" tabindex="0"', TEMPLATE)
 
     def test_analytics_page_attributes_free_geo_database(self):
         self.assertIn('href="https://db-ip.com"', ANALYTICS_TEMPLATE)
         self.assertIn("IP Geolocation by DB-IP", ANALYTICS_TEMPLATE)
+
+    def test_privacy_page_has_real_contact_and_matching_theme(self):
+        self.assertNotIn("正式公开运营前", PRIVACY_TEMPLATE)
+        self.assertIn("github.com/trynocoding/qdii-radar/issues", PRIVACY_TEMPLATE)
+        self.assertIn("qdii-theme", PRIVACY_TEMPLATE)
+        self.assertIn("需要管理认证", PRIVACY_TEMPLATE)
+
+    def test_announcement_count_links_to_searchable_evidence_page(self):
+        self.assertIn('href="/announcements"', TEMPLATE)
+        self.assertIn("/api/announcements?", ANNOUNCEMENTS_TEMPLATE)
+        self.assertIn("公告仅作为公开证据索引", ANNOUNCEMENTS_TEMPLATE)
 
 
 if __name__ == "__main__":

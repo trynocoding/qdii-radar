@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime
 
 import app
 import db
@@ -31,6 +32,20 @@ class TestAppScope(TemporaryDatabaseCase):
         )
         self.assertEqual([x["code"] for x in result["items"]], ["000001", "000004"])
 
+    def test_expected_run_cutoff_handles_before_open_after_close_and_weekend(self):
+        self.assertEqual(
+            app._expected_main_run(datetime(2026, 8, 6, 9, 0)),
+            datetime(2026, 8, 5, 15, 5),
+        )
+        self.assertEqual(
+            app._expected_main_run(datetime(2026, 8, 6, 20, 0)),
+            datetime(2026, 8, 6, 15, 5),
+        )
+        self.assertEqual(
+            app._expected_main_run(datetime(2026, 8, 8, 12, 0)),
+            datetime(2026, 8, 7, 15, 5),
+        )
+
     def test_no_data_filter_means_no_trusted_current_state(self):
         result = app.list_qdii(
             q="", quick="", status="无数据", share_class="",
@@ -52,9 +67,9 @@ class TestAppScope(TemporaryDatabaseCase):
             return [item["code"] for item in result["items"]]
 
         self.assertEqual(codes("nasdaq100"), ["000005", "000006"])
-        self.assertEqual(codes("nasdaq"), ["000005", "000006"])
         self.assertEqual(codes("sp500"), ["000007"])
-        self.assertEqual(codes("sp"), ["000007", "000008"])
+        self.assertEqual(codes("nasdaq"), [])
+        self.assertEqual(codes("sp"), [])
 
     def test_limit_sort_and_status_filter_return_expected_order(self):
         self.add_fund("000005", "测试开放(QDII)A")
@@ -95,7 +110,7 @@ class TestAppScope(TemporaryDatabaseCase):
         )
         self.assertEqual(
             codes("limit_desc"),
-            ["000005", "000001", "000006", "000007", "000008", "000004"],
+            ["000001", "000006", "000005", "000007", "000008", "000004"],
         )
         self.assertEqual(codes("limit_asc", "限大额"), ["000006", "000001"])
 
@@ -134,9 +149,18 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertEqual(classes, {"A", "C", "F", "H", "-"})
 
     def test_dashboard_and_trends_queries_accept_new_schema(self):
+        save_observation(
+            "000001", "eastmoney",
+            {"subscribe_status": "限大额", "daily_limit_yuan": 5000,
+             "daily_limit_raw": "5000元", "raw_text": "限额5000元",
+             "sale_status": "on_sale"},
+        )
         dashboard = app.dashboard()
         trends = app.trends()
         self.assertEqual(dashboard["top_buyable"][0]["code"], "000001")
+        self.assertEqual(
+            dashboard["top_explicit_limits"][0]["limit_state"], "known_amount"
+        )
         self.assertEqual(trends, {"items": []})
 
     def test_comparison_does_not_treat_official_limit_as_distributor_fill(self):
@@ -176,7 +200,7 @@ class TestAppScope(TemporaryDatabaseCase):
                 "天天基金产品页 fundIsSale=false；基金申购规则：限大额",
                 "交易状态：限大额",
             ),
-            "首次确认渠道状态",
+            "首次纳入渠道监控",
         )
         # 兼容本次迁移运行时已经写入数据库的早期中文证据格式。
         self.assertEqual(
@@ -185,8 +209,30 @@ class TestAppScope(TemporaryDatabaseCase):
                 "天天基金渠道可售：否；基金申购规则：开放申购",
                 "交易状态：开放申购",
             ),
-            "首次确认渠道状态",
+            "首次纳入渠道监控",
         )
+
+    def test_semantic_filters_do_not_mix_channel_and_purchase_status(self):
+        self.add_fund("000005", "测试渠道不代销(QDII)A")
+        save_observation(
+            "000005", "eastmoney",
+            {"subscribe_status": "暂不销售", "daily_limit_yuan": None,
+             "daily_limit_raw": None, "raw_text": "fundIsSale=false",
+             "purchase_status": "purchasable", "sale_status": "not_sold",
+             "limit_state": "not_stated"},
+        )
+        purchasable = app.list_qdii(
+            q="", quick="", status="", purchase_status="purchasable",
+            sale_status="", limit_state="", share_class="", sort="code_asc",
+            limit=100, offset=0,
+        )
+        not_sold = app.list_qdii(
+            q="", quick="", status="", purchase_status="",
+            sale_status="not_sold", limit_state="", share_class="",
+            sort="code_asc", limit=100, offset=0,
+        )
+        self.assertIn("000005", [item["code"] for item in purchasable["items"]])
+        self.assertEqual([item["code"] for item in not_sold["items"]], ["000005"])
 
     def test_stop_sale_requires_two_comparable_channel_observations(self):
         self.assertEqual(

@@ -34,6 +34,9 @@ class TestQuotaStore(TemporaryDatabaseCase):
         self.assertEqual(current["daily_limit_yuan"], 1000)
         self.assertEqual(current["investor_type"], "individual")
         self.assertEqual(current["channel"], "distributor")
+        self.assertEqual(current["purchase_status"], "purchasable")
+        self.assertEqual(current["sale_status"], "unknown")
+        self.assertEqual(current["limit_state"], "known_amount")
 
     def test_official_limit_without_channel_is_not_labelled_direct(self):
         save_observation("000001", "guangfa", observation("限大额", 100, "100元"))

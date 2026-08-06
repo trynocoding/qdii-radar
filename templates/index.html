@@ -3,6 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="查询场外人民币 QDII 基金的申购状态、渠道在售状态、明确单日限额、来源差异和历史变化。">
+<link rel="canonical" href="https://sky.trynocoding.top/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="QDII 额度雷达">
+<meta property="og:description" content="查询 QDII 基金能否申购、渠道状态与明确单日限额。">
+<meta property="og:url" content="https://sky.trynocoding.top/">
+<meta name="twitter:card" content="summary">
 <title>QDII 额度雷达</title>
 <!-- 防止主题闪烁：在 CSS 之前应用本地存储的主题 -->
 <script>
@@ -15,7 +22,7 @@
     --blob-1:rgba(79,140,255,.20); --blob-2:rgba(34,211,238,.13); --blob-3:rgba(168,85,247,.10);
     --surface:rgba(20,28,50,.55); --surface-2:rgba(255,255,255,.035); --surface-solid:#121a30;
     --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.16);
-    --text:#e9eefb; --text-dim:#8b97b8; --text-faint:#586384;
+    --text:#e9eefb; --text-dim:#a5b0cf; --text-faint:#7d89aa;
     --primary:#4f8cff; --primary-2:#22d3ee; --primary-glow:rgba(79,140,255,.40);
     --green:#34d399; --green-bg:rgba(52,211,153,.12); --green-bd:rgba(52,211,153,.30);
     --amber:#fbbf24; --amber-bg:rgba(251,191,36,.12); --amber-bd:rgba(251,191,36,.30);
@@ -30,7 +37,7 @@
     --blob-1:rgba(37,99,235,.10); --blob-2:rgba(14,165,233,.08); --blob-3:rgba(168,85,247,.06);
     --surface:rgba(255,255,255,.74); --surface-2:rgba(255,255,255,.55); --surface-solid:#ffffff;
     --border:rgba(15,23,42,.09); --border-strong:rgba(15,23,42,.16);
-    --text:#16213e; --text-dim:#56627f; --text-faint:#94a0bb;
+    --text:#16213e; --text-dim:#4f5c78; --text-faint:#66728d;
     --primary:#2563eb; --primary-2:#0891b2; --primary-glow:rgba(37,99,235,.25);
     --green:#059669; --green-bg:rgba(5,150,105,.10);  --green-bd:rgba(5,150,105,.26);
     --amber:#d97706; --amber-bg:rgba(217,119,6,.10);  --amber-bd:rgba(217,119,6,.26);
@@ -124,6 +131,7 @@
   .lag-note{display:inline-block;margin-top:5px;padding:2px 7px;border-radius:10px;background:var(--amber-bg);color:var(--amber);font-size:10.5px;}
   .status-list{display:grid;gap:5px;margin-top:11px;}
   .status-item{display:flex;align-items:center;gap:7px;min-height:25px;padding:3px 8px;border-radius:8px;background:var(--surface-2);font-size:11.5px;}
+  button.status-item{width:100%;border:0;color:inherit;text-align:left;cursor:pointer;}
   .status-item::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--text-faint);flex-shrink:0;}
   .status-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);}
   .status-item b{margin-left:auto;color:var(--text);font-size:12px;}
@@ -131,6 +139,7 @@
   .status-stop::before{background:var(--red);}.status-nodata::before{background:var(--text-faint);}
   .share-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px;}
   .share-item{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font-size:11px;}
+  button.share-item{color:inherit;cursor:pointer;}
   .share-item b{color:var(--text);}.share-item span{color:var(--text-faint);}
 
   /* ============ 面板 ============ */
@@ -163,6 +172,10 @@
   }
   button.btn:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 7px 20px var(--primary-glow);}
   button.btn:active{transform:translateY(0);}
+  button.btn.secondary{background:var(--surface-2);color:var(--text-dim);border:1px solid var(--border);box-shadow:none;}
+  button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,tr.data-row:focus-visible{
+    outline:2px solid var(--primary-2);outline-offset:2px;
+  }
   .quick-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
   .quick-filter-label{font-size:12px;color:var(--text-dim);margin-right:2px;}
   .quick-filter{
@@ -189,7 +202,7 @@
   .code{font-family:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;color:var(--primary);font-weight:600;}
   .limit-val{font-weight:700;font-variant-numeric:tabular-nums;}
   .type{color:var(--text-dim);font-size:12px;}
-  .muted{color:var(--text-faint);font-size:11px;}
+  .muted{color:var(--text-faint);font-size:12px;}
   .arrow{color:var(--text-faint);margin:0 5px;}
   .change-flow{display:flex;align-items:center;flex-wrap:nowrap;gap:3px;}
 
@@ -238,6 +251,13 @@
   #back-top.show{opacity:1;pointer-events:auto;}
   #back-top:hover{transform:translateY(-3px);color:var(--primary-2);}
 
+  .notice{margin-bottom:16px;padding:11px 14px;border:1px solid var(--amber-bd);border-radius:12px;background:var(--amber-bg);color:var(--text-dim);font-size:12.5px;line-height:1.7;}
+  .view-tabs{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;padding:2px;}
+  .view-tab{white-space:nowrap;padding:8px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);color:var(--text-dim);cursor:pointer;font-size:13px;}
+  .view-tab[aria-selected="true"]{background:var(--primary);border-color:var(--primary);color:#fff;box-shadow:0 4px 14px var(--primary-glow);}
+  .row-action{margin-left:6px;padding:2px 5px;border:0;background:transparent;color:var(--primary);font-size:12px;white-space:nowrap;cursor:pointer;}
+  .data-note{font-size:13px;line-height:1.8;color:var(--text-dim);}
+
   @media(max-width:1100px){
     .stat-total{grid-column:span 3;}
     .stat-freshness{grid-column:span 9;}
@@ -250,6 +270,10 @@
     body{padding:0 14px 50px;}
   }
   @media(max-width:640px){
+    .topbar{align-items:flex-start;gap:8px;flex-wrap:wrap;padding:10px 2px;}
+    .brand h1{font-size:18px;}
+    .topbar-actions{gap:6px;margin-left:auto;}
+    .last-update{max-width:160px;overflow:hidden;text-overflow:ellipsis;}
     .stat-total,.stat-freshness,.stat-status,.stat-share{grid-column:span 12;}
     .stat{min-height:0;}
     /* 检索结果卡片化: 8 列表格横向滚动效率差, 改为双列卡片 */
@@ -266,10 +290,12 @@
     #list-table tbody td:nth-child(2)::before{content:"名称";}
     #list-table tbody td:nth-child(3)::before{content:"类型";}
     #list-table tbody td:nth-child(4)::before{content:"份额";}
-    #list-table tbody td:nth-child(5)::before{content:"代销状态";}
-    #list-table tbody td:nth-child(6)::before{content:"代销限额";}
-    #list-table tbody td:nth-child(7)::before{content:"官网信息";}
-    #list-table tbody td:nth-child(8)::before{content:"采集时间";}
+    #list-table tbody td:nth-child(5)::before{content:"申购状态";}
+    #list-table tbody td:nth-child(6)::before{content:"天天基金渠道状态";}
+    #list-table tbody td:nth-child(7)::before{content:"天天基金单日限额";}
+    #list-table tbody td:nth-child(8)::before{content:"基金公司公开规则";}
+    #list-table tbody td:nth-child(9)::before{content:"数据质量";}
+    #list-table tbody td:nth-child(10)::before{content:"数据获取时间";}
     .toolbar input,.toolbar select,.toolbar button{flex:1 1 calc(50% - 5px);min-width:0;}
     .toolbar input[type=text]{flex:1 1 100%;}
     .pager{justify-content:center;}
@@ -284,66 +310,80 @@
     <span class="brand-sub">场外个人申购额度</span>
   </div>
   <div class="topbar-actions">
-    <a class="nav-link" href="/analytics">访问统计</a>
     <span class="last-update" id="last-update">加载中…</span>
     <button class="icon-btn" id="theme-toggle" title="切换主题" aria-label="切换主题">🌙</button>
   </div>
 </header>
 
-<div class="stats" id="stats"></div>
+<div class="notice" role="note">数据来自公开页面及渠道观测，可能存在延迟或适用渠道差异；实际申购状态与额度以交易渠道展示及基金公司公告为准。本网站不构成投资建议。</div>
 
+<nav class="view-tabs" role="tablist" aria-label="首页功能">
+  <button class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="view-quota" data-view="quota">查额度</button>
+  <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-changes" data-view="changes">最新变化</button>
+  <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-cross" data-view="cross">来源差异</button>
+  <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-data" data-view="data">数据说明</button>
+</nav>
+
+<main>
+<section id="view-quota" class="view-section" role="tabpanel">
 <div class="panel">
-  <h2>基金检索 <span class="hint">代码 / 名称 / 拼音</span></h2>
+  <h2>查询申购状态与额度 <span class="hint">代码 / 名称 / 拼音</span></h2>
   <div class="quick-filters" aria-label="常用指数快捷筛选">
-    <span class="quick-filter-label">常用指数</span>
+    <span class="quick-filter-label">名称中的指数</span>
     <button type="button" class="quick-filter active" data-quick="" aria-pressed="true">全部</button>
     <button type="button" class="quick-filter" data-quick="nasdaq100" aria-pressed="false">纳斯达克100</button>
-    <button type="button" class="quick-filter" data-quick="nasdaq" aria-pressed="false">纳斯达克</button>
     <button type="button" class="quick-filter" data-quick="sp500" aria-pressed="false">标普500</button>
-    <button type="button" class="quick-filter" data-quick="sp" aria-pressed="false">标普</button>
   </div>
   <div class="toolbar">
     <input type="text" id="q" placeholder="搜索代码 / 名称 / 拼音">
     <select id="share_class">
       <option value="">全部份额</option>
     </select>
-    <select id="status">
-      <option value="">全部状态</option>
-      <option value="开放申购">开放（未见日限额）</option>
-      <option value="限大额">限大额</option>
-      <option value="暂停申购">暂停申购</option>
-      <option value="暂不销售">天天基金暂不销售</option>
-      <option value="无数据">无可信数据</option>
+    <select id="purchase_status" aria-label="申购状态">
+      <option value="">全部申购状态</option>
+      <option value="purchasable">可申购</option>
+      <option value="suspended">暂停申购</option>
+      <option value="unknown">申购状态未知</option>
+    </select>
+    <select id="sale_status" aria-label="天天基金渠道状态">
+      <option value="">全部渠道状态</option>
+      <option value="on_sale">天天基金在售</option>
+      <option value="not_sold">天天基金不代销</option>
+      <option value="unknown">渠道状态未知</option>
+    </select>
+    <select id="limit_state" aria-label="限额披露状态">
+      <option value="">全部限额状态</option>
+      <option value="known_amount">有明确金额</option>
+      <option value="not_stated">可申购，限额未披露</option>
+      <option value="unknown">限额状态未知</option>
+    </select>
+    <select id="data_quality" aria-label="数据质量">
+      <option value="">全部数据质量</option>
+      <option value="valid">有效</option>
+      <option value="stale">过期</option>
+      <option value="anomaly">异常待复核</option>
+      <option value="conflict">来源冲突</option>
+      <option value="partial">信息不完整</option>
+      <option value="no_data">暂无数据</option>
     </select>
     <select id="sort">
-      <option value="buyable">可买优先</option>
-      <option value="limit_desc">可申购额度 高→低</option>
+      <option value="buyable">可申购优先</option>
+      <option value="limit_desc">明确额度 高→低</option>
       <option value="limit_asc">有限额度 低→高</option>
       <option value="code_asc">按代码</option>
       <option value="name_asc">按名称</option>
       <option value="recent">最近更新</option>
     </select>
     <button type="button" class="btn" id="search-btn">搜索</button>
+    <button type="button" class="btn secondary" id="clear-filters">清除筛选</button>
   </div>
-  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>代销状态</th><th>代销限额</th><th>官网信息</th><th>采集时间</th></tr></thead>
+  <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>申购状态</th><th>天天基金渠道状态</th><th>天天基金单日限额</th><th>基金公司公开规则</th><th>数据质量</th><th>数据获取时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
   <div class="pager" id="list-pager" aria-label="基金检索分页"></div>
 </div>
+</section>
 
-<div class="panel">
-  <h2>近 7 日限额趋势</h2>
-  <div style="height:280px"><canvas id="trendChart"></canvas></div>
-  <div class="muted" id="trend-empty" style="display:none;padding:24px 0;text-align:center">暂无限额变化数据</div>
-  <div class="muted" style="margin-top:6px;font-size:11px">标记: ● 限大额 · ✕ 暂停申购 · ◆ 开放（未见日限额）；对数轴下暂停/开放以哨兵位置落点，状态见悬停提示</div>
-</div>
-
-<div class="panel">
-  <h2>可买额度 <span class="hint">TOP 20 · 按限额降序</span></h2>
-  <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>状态</th><th>单日限额</th><th>采集时间</th></tr></thead>
-  <tbody id="top-tbody"></tbody></table></div>
-  <div class="pager" id="top-pager" aria-label="可买额度分页"></div>
-</div>
-
+<section id="view-changes" class="view-section" role="tabpanel" hidden>
 <div class="panel">
   <h2>天天基金代销观测变化</h2>
   <div class="table-wrap"><table class="changes-table"><thead><tr><th>名称</th><th>份额</th><th>上次观测 → 本次观测</th><th title="系统发现该变化的采集时间，不等于业务规则生效时间">发现时间</th></tr></thead>
@@ -352,24 +392,39 @@
   <div class="muted" style="margin-top:6px">发现时间是系统采集时间，不等于基金业务规则的实际生效时间。</div>
 </div>
 
-<div class="panel">
+<div class="panel" id="anomaly-panel">
   <h2>异常待复核</h2>
   <div class="table-wrap"><table><thead><tr><th>名称</th><th>份额</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
   <tbody id="anomaly-tbody"></tbody></table></div>
   <div class="pager" id="anomaly-pager" aria-label="异常待复核分页"></div>
 </div>
+</section>
 
+<section id="view-cross" class="view-section" role="tabpanel" hidden>
 <div class="panel">
   <h2>来源信息差异 <span class="hint">天天基金代销 vs 基金公司官网</span></h2>
   <div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>份额</th><th>天天基金</th><th>基金公司官网</th><th>说明</th></tr></thead>
   <tbody id="cross-tbody"></tbody></table></div>
   <div class="pager" id="cross-pager" aria-label="来源信息差异分页"></div>
 </div>
+</section>
+
+<section id="view-data" class="view-section" role="tabpanel" hidden>
+  <div class="stats" id="stats"></div>
+  <div class="panel data-note">
+    <h2>数据口径</h2>
+    <p>主列表展示个人投资者、人民币、场外 QDII 份额。申购状态、渠道是否代销、限额金额和数据质量分别展示；官网公开规则不会自动补全天天基金渠道数据。</p>
+    <p style="margin-top:8px">“限额未披露”只表示当前公开规则中没有明确金额，不代表无限额。过期、异常或来源冲突的数据不进入明确额度排名。</p>
+    <p style="margin-top:8px"><a href="https://github.com/trynocoding/qdii-radar" target="_blank" rel="noopener noreferrer">项目与问题反馈</a></p>
+  </div>
+</section>
+</main>
 
 <button id="back-top" title="回到顶部" aria-label="回到顶部">↑</button>
 
 <footer class="muted" style="text-align:center;padding:12px 0 0;font-size:11px">
   <a href="/privacy" style="color:inherit">访问统计与隐私说明</a>
+  <span aria-hidden="true"> · </span><a href="/analytics" style="color:inherit">管理统计</a>
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"
@@ -378,9 +433,9 @@
 <script>
 const STATUS_CLASS = {'开放申购':'tag-open','限大额':'tag-limit','暂停申购':'tag-pause','暂不销售':'tag-pause','无数据':'tag-nodata'};
 function statusLabel(s, source='eastmoney'){
-  if(!s || s==='无数据') return '无可信数据';
-  if(s==='开放申购') return '开放（未见日限额）';
-  if(s==='暂不销售' && source==='eastmoney') return '天天基金暂不销售';
+  if(!s || s==='无数据') return '暂无有效数据';
+  if(s==='开放申购') return '可申购';
+  if(s==='暂不销售' && source==='eastmoney') return '天天基金渠道不代销';
   return s;
 }
 function statusTag(s, source='eastmoney'){
@@ -389,7 +444,24 @@ function statusTag(s, source='eastmoney'){
 function clsTag(c){
   if(c==='A'||c==='C') return `<span class="cls cls-${c}">${c}</span>`;
   if(c&&c!=='-') return `<span class="cls cls-other">${c}</span>`;
-  return `<span class="cls cls-other">-</span>`;
+  return `<span class="cls cls-other" title="未标注份额类别">未标注</span>`;
+}
+function purchaseTag(i){
+  const value = i&&i.purchase_status ? i.purchase_status : (i&&['开放申购','限大额'].includes(i.subscribe_status)?'purchasable':(i&&i.subscribe_status==='暂停申购'?'suspended':'unknown'));
+  const labels={purchasable:'可申购',suspended:'暂停申购',unknown:'状态未知'};
+  const cls=value==='purchasable'?'tag-open':(value==='suspended'?'tag-pause':'tag-nodata');
+  return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
+}
+function saleTag(i){
+  const value=i&&i.sale_status||'unknown';
+  const labels={on_sale:'在售',not_sold:'该渠道不代销',unknown:'渠道状态未知'};
+  const cls=value==='on_sale'?'tag-open':(value==='not_sold'?'tag-pause':'tag-nodata');
+  return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
+}
+function qualityTag(i){
+  const labels={valid:'有效',stale:'过期',anomaly:'异常待复核',conflict:'来源冲突',partial:'信息不完整',no_data:'暂无数据'};
+  const values=i&&i.quality_flags&&i.quality_flags.length?i.quality_flags:[i&&i.data_quality||(!i||!i.subscribe_status?'no_data':'valid')];
+  return values.map(value=>{const cls=value==='valid'?'tag-open':(value==='stale'||value==='partial'?'tag-limit':(value==='anomaly'||value==='conflict'?'tag-pause':'tag-nodata'));return `<span class="tag ${cls}">${labels[value]||labels.no_data}</span>`}).join(' ');
 }
 function fmtYuan(v){
   if(v==null) return '';
@@ -399,20 +471,20 @@ function fmtYuan(v){
 function fmtLimit(i){
   if(!i) return '-';
   const s = i.subscribe_status;
-  if(s==='限大额'){
+  if(i.limit_state==='known_amount'||s==='限大额'){
     const value = i.daily_limit_yuan!=null? fmtYuan(i.daily_limit_yuan) : (esc(i.daily_limit_raw) || '金额未披露');
     return value + (i.quality==='partial'?' <span class="muted" title="来源未提供可确认的个人金额">待确认</span>':'');
   }
-  if(s==='开放申购') return '<span class="muted">未见明确限额</span>';
+  if(i.limit_state==='not_stated'||s==='开放申购') return '<span class="muted">未披露明确金额</span>';
   return '<span class="muted">-</span>';
 }
 function observationTag(status, limit){
   let label, cls = STATUS_CLASS[status] || 'tag-nodata';
   if(status==='限大额') label = `限大额（${limit!=null?fmtYuan(limit):'金额未披露'}）`;
-  else if(status==='开放申购') label = '开放（未见日限额）';
+  else if(status==='开放申购') label = '可申购 · 限额未披露';
   else if(status==='暂停申购') label = '暂停申购';
-  else if(status==='暂不销售') label = '天天基金暂不销售';
-  else label = status==='未知' ? '状态未知' : (status || '无可信数据');
+  else if(status==='暂不销售') label = '天天基金渠道不代销';
+  else label = status==='未知' ? '状态未知' : (status || '暂无有效数据');
   return `<span class="tag ${cls}">${esc(label)}</span>`;
 }
 const SOURCE_NAME = {guangfa:'广发', bosera:'博时', huaxia:'华夏', yifangda:'易方达', jashi:'嘉实', nanfang:'南方', guotai:'国泰'};
@@ -437,9 +509,10 @@ function fmtGf(i){
   return `<span class="muted" title="${title}">${txt}</span>`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
+function fullTime(t){ return t? t.replace('T',' ')+' CST' : '暂无时间'; }
+function timeHtml(t){ return t? `<time datetime="${esc(t)}" title="${esc(fullTime(t))}">${fmtTime(t)}</time>` : '-'; }
 function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
-function staleMark(i){ return (i && i.is_stale) ? ` <span style="color:var(--amber);font-size:10px;font-weight:600" title="本轮未成功采集,额度可能已变更">⚠过期</span>` : ''; }
-const CHANGE_CLASS = {'首次确认渠道状态':'tag-nodata','停售':'tag-pause','恢复销售':'tag-open','暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
+const CHANGE_CLASS = {'首次纳入渠道监控':'tag-nodata','停售':'tag-pause','恢复销售':'tag-open','暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
 function changeTag(ct){
   if(!ct) return '';
   return ` <span class="tag ${CHANGE_CLASS[ct.replace('+异常','')]||'tag-nodata'}">${ct}</span>`;
@@ -450,8 +523,8 @@ function esc(s){ return (s||'').replace(/[<>&"']/g, c=>({'<':'&lt;','>':'&gt;','
 function trendTooltipLabel(c){
   const rs=c.dataset._rawStatus&&c.dataset._rawStatus[c.dataIndex];
   if(rs==='暂停') return `${c.dataset.label}: 暂停申购`;
-  if(rs==='暂不销售') return `${c.dataset.label}: 天天基金暂不销售`;
-  if(rs==='不限') return `${c.dataset.label}: 开放（未见日限额）`;
+  if(rs==='暂不销售') return `${c.dataset.label}: 天天基金渠道不代销`;
+  if(rs==='不限') return `${c.dataset.label}: 可申购，限额未披露`;
   if(rs==='无数据') return `${c.dataset.label}: -`;
   return `${c.dataset.label}: ${c.parsed.y==null?'-':fmtYuan(c.parsed.y)}`;
 }
@@ -470,8 +543,7 @@ function applyTheme(t){
   try{ localStorage.setItem('qdii-theme', t); }catch(e){}
   const btn = document.getElementById('theme-toggle');
   if(btn) btn.textContent = (t==='dark') ? '🌙' : '☀️';
-  // 重渲染图表以适配主题
-  if(typeof loadTrends==='function' && trendChart){ loadTrends(); }
+  // 重渲染当前基金图表以适配主题
   if(detailChart && lastDetailHistory){ renderDetailChart(lastDetailHistory); }
 }
 document.getElementById('theme-toggle').addEventListener('click', ()=>{
@@ -481,13 +553,23 @@ document.getElementById('theme-toggle').addEventListener('click', ()=>{
 
 let expandedCode = null;
 let lastDetailHistory = [];
+let detailRequestId = 0;
 async function showDetail(code, tr){
   const exist = document.querySelector('.history-row');
   if (exist) exist.remove();
+  document.querySelectorAll('[data-detail-button][aria-expanded="true"]').forEach(button=>{button.setAttribute('aria-expanded','false');button.removeAttribute('aria-busy');});
   if (expandedCode === code){ expandedCode = null; return; }
   expandedCode = code;
-  const r = await (await fetch('/api/compare/'+encodeURIComponent(code))).json();
-  if (r.error){ alert(r.error); expandedCode=null; return; }
+  const requestId = ++detailRequestId;
+  const trigger = tr.querySelector('[data-detail-button]');
+  if(trigger){ trigger.setAttribute('aria-expanded','true'); trigger.setAttribute('aria-busy','true'); }
+  let response;
+  try{ response = await fetch('/api/compare/'+encodeURIComponent(code)); }
+  catch(e){ if(trigger){trigger.setAttribute('aria-expanded','false');trigger.removeAttribute('aria-busy');} expandedCode=null; return; }
+  if(requestId!==detailRequestId||expandedCode!==code) return;
+  const r = await response.json();
+  if (!response.ok||r.error){ if(trigger){trigger.setAttribute('aria-expanded','false');trigger.removeAttribute('aria-busy');} expandedCode=null; return; }
+  if(trigger) trigger.removeAttribute('aria-busy');
   lastDetailHistory = r.history || [];
   const latest = r.latest||{};
   const em = latest.eastmoney;
@@ -498,14 +580,14 @@ async function showDetail(code, tr){
   const srcRow = (label, cls, x) => x? `<tr><td class="${cls}">${label}</td>
      <td>${statusTag(x.subscribe_status)}</td>
      <td class="limit-val">${fmtLimit(x)}</td>
-     <td class="muted">${fmtTime(x.collected_at)}</td></tr>`
+     <td class="muted">${timeHtml(x.collected_at)}</td></tr>`
      : `<tr><td class="${cls}">${label}</td><td colspan=3 class="muted">暂无数据</td></tr>`;
   const srcName = (s)=> SOURCE_NAME[s] || s || '';
   const hist = (r.history||[]).map(h =>
     `<tr><td class="${h.source==='eastmoney'?'src-em':'src-gf'}">${h.source==='eastmoney'?'代销':('直销·'+srcName(h.source))}</td>
      <td>${statusTag(h.subscribe_status)}</td>
      <td class="limit-val">${esc(h.daily_limit_raw|| (h.daily_limit_yuan!=null? fmtYuan(h.daily_limit_yuan):'-'))}</td>
-     <td class="muted">${fmtTime(h.collected_at)}</td>
+     <td class="muted">${timeHtml(h.collected_at)}</td>
      <td>${h.is_anomaly? '<span class="anomaly">⚠️</span>':''}</td></tr>`).join('');
   const vCls = r.verdict_kind==='same'?'tag-open':(r.verdict_kind==='neutral'?'tag-nodata':(r.verdict_kind==='uncertain'?'tag-limit':'tag-pause'));
   const ann = r.announcement;
@@ -513,12 +595,14 @@ async function showDetail(code, tr){
   const annHtml = annOk ? `<div class="muted" style="margin-top:6px">官方公告 · ${esc(ann.announcement_date||'')} · <a href="${esc(ann.url)}" target="_blank" rel="noopener noreferrer">${esc(ann.title)}</a></div>` : '';
   const row = document.createElement('tr');
   row.className = 'history-row';
+  row.id = 'detail-'+code;
+  if(trigger) trigger.setAttribute('aria-controls',row.id);
   const cols = tr.children.length;
   row.innerHTML = `<td colspan="${cols}"><div class="history">
     <b>${r.fund.code} ${esc(r.fund.name)}</b> ${clsTag(r.fund.share_class)}
     <span class="type">  ${esc(r.fund.type||'')}  ·  ${esc(r.fund.currency||'')}</span>
     <span class="tag ${vCls}" style="margin-left:8px">渠道对比 · ${esc(r.verdict)}</span>${annHtml}
-    <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas></div>
+    <div style="height:220px;margin-top:10px"><canvas id="detailChart"></canvas><div id="detail-chart-empty" class="muted" hidden style="padding:72px 0;text-align:center">暂无明确金额趋势；非数值状态见历史记录</div></div>
     <table style="margin-top:8px"><thead><tr><th>源</th><th>状态</th><th>限额</th><th>时间</th></tr></thead>
     <tbody>${srcRow('天天基金（代销）','src-em',em)}${srcRow(gfLabel,'src-gf',gf)}</tbody></table>
     <div class="muted" style="margin:8px 0 2px">历史记录</div>
@@ -534,6 +618,11 @@ function renderDetailChart(history){
   if(detailChart){ detailChart.destroy(); detailChart=null; }
   const ctx = document.getElementById('detailChart');
   if(!ctx || !history || !history.length) return;
+  const empty = document.getElementById('detail-chart-empty');
+  if(!history.some(item=>item.daily_limit_yuan>0)){
+    ctx.hidden=true;if(empty) empty.hidden=false;return;
+  }
+  ctx.hidden=false;if(empty) empty.hidden=true;
   const C = chartColors();
   const sorted = [...history].sort((a,b)=> a.collected_at<b.collected_at?-1:1);
   const labels = [...new Set(sorted.map(h=>h.collected_at))].sort();
@@ -542,23 +631,13 @@ function renderDetailChart(history){
   const mkDataset = (arr,label,color)=> {
     if(!arr.length) return null;
     const pts = labels.map(t=> arr.find(x=>x.collected_at===t));
-    const posVals = arr.filter(h=>h.daily_limit_yuan>0).map(h=>h.daily_limit_yuan);
-    const posMin = posVals.length? Math.min(...posVals) : null;
-    const posMax = posVals.length? Math.max(...posVals) : null;
-    const data = pts.map(h=>{
-      if(!h) return null;
-      if(h.daily_limit_yuan>0) return h.daily_limit_yuan;
-      if(h.daily_limit_yuan===0 || h.subscribe_status==='暂不销售') return posMin;
-      return posMax;                            // 不限 -> 哨兵(顶部)
-    });
-    const rawStatus = pts.map(h=> h? (h.subscribe_status==='暂不销售'?'暂不销售':(h.daily_limit_yuan===0?'暂停':(h.daily_limit_yuan==null?'不限':'限大额'))) : '无数据');
+    const data = pts.map(h=>h&&h.daily_limit_yuan>0?h.daily_limit_yuan:null);
     return {
-      label, data, _rawStatus: rawStatus,
-      borderColor:color, backgroundColor:color+'22', spanGaps:true, tension:0.2, borderWidth:2,
-      pointRadius: pts.map(h=> h&&h.is_anomaly? 6 : (h&&(h.daily_limit_yuan===0||h.daily_limit_yuan==null)? 5 : 3)),
-      pointStyle: pts.map(h=> h&&(h.daily_limit_yuan===0||h.subscribe_status==='暂不销售') ? 'cross' : (h&&h.daily_limit_yuan==null ? 'rectRot' : 'circle')),
-      pointBackgroundColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&(h.daily_limit_yuan===0||h.subscribe_status==='暂不销售') ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
-      pointBorderColor: pts.map(h=> h&&h.is_anomaly ? C.red : (h&&(h.daily_limit_yuan===0||h.subscribe_status==='暂不销售') ? C.red : (h&&h.daily_limit_yuan==null ? C.gf : color))),
+      label, data, borderColor:color, backgroundColor:color+'22', spanGaps:false,
+      tension:0.2, borderWidth:2,
+      pointRadius: pts.map(h=>h&&h.daily_limit_yuan>0?(h.is_anomaly?6:3):0),
+      pointBackgroundColor: pts.map(h=>h&&h.is_anomaly?C.red:color),
+      pointBorderColor: pts.map(h=>h&&h.is_anomaly?C.red:color),
     };
   };
   const datasets = [mkDataset(em,'代销(天天基金)',C.em), mkDataset(gf,'基金公司官网',C.gf)].filter(Boolean);
@@ -569,7 +648,7 @@ function renderDetailChart(history){
       responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{labels:{color:C.text,font:{size:11},boxWidth:14}},
         tooltip:{callbacks:{title:(c)=>c[0].label.replace('T',' ').slice(0,16),
-          label:trendTooltipLabel}} },
+          label:(c)=>`${c.dataset.label}: ${fmtYuan(c.parsed.y)}`}} },
       scales:{
         y:{type:'logarithmic', title:{display:true,text:'单日限额(元)',color:C.text,font:{size:11}},
            ticks:{color:C.text,font:{size:10},callback:(v)=>v>=10000?(v/10000)+'万':v},
@@ -643,14 +722,14 @@ async function loadTrends(prefetched=null){
 async function loadStats(prefetched=null){
   try{
     const r = prefetched || await (await fetch('/api/stats')).json();
-    const dist = (r.status_dist||[]).map(d => {
-      const status = d.subscribe_status;
-      const tone = status==='开放申购' ? 'status-open' : (status==='限大额' ? 'status-limit' : (status==='无数据' ? 'status-nodata' : 'status-stop'));
-      return `<div class="status-item ${tone}"><span title="${esc(statusLabel(status))}">${esc(statusLabel(status))}</span><b>${d.c}</b></div>`;
+    const purchaseLabels={purchasable:'可申购',suspended:'暂停申购',unknown:'状态未知'};
+    const dist = (r.purchase_status_dist||[]).map(d => {
+      const tone=d.value==='purchasable'?'status-open':(d.value==='suspended'?'status-stop':'status-nodata');
+      return `<button type="button" class="status-item ${tone}" data-filter-purchase="${esc(d.value)}"><span>${purchaseLabels[d.value]||'状态未知'}</span><b>${d.c}</b></button>`;
     }).join('');
     const cls = (r.share_class_dist||[]).map(d => {
       const label = !d.share_class || d.share_class==='-' ? '无标识' : d.share_class;
-      return `<span class="share-item"><b>${esc(label)}</b><span>${d.c}</span></span>`;
+      return `<button type="button" class="share-item" data-filter-share="${esc(d.share_class||'-')}"><b>${esc(label)}</b><span>${d.c}</span></button>`;
     }).join('');
     syncShareClassOptions(r.share_class_dist||[]);
     const baseMs = r.latest_collect? new Date(r.latest_collect).getTime() : null;
@@ -664,8 +743,8 @@ async function loadStats(prefetched=null){
       let diffTxt = '';
       if(baseMs!=null && s.latest){
         const dm = Math.round((new Date(s.latest).getTime() - baseMs)/60000);
-        if(dm>0) diffTxt = `<span class="source-lead">快 ${dm} 分钟</span>`;
-        else if(dm<0) diffTxt = `<span class="source-lag">慢 ${-dm} 分钟</span>`;
+        if(dm>0) diffTxt = `<span class="source-lead">比主源新 ${dm} 分钟</span>`;
+        else if(dm<0) diffTxt = `<span class="source-lag">比主源旧 ${-dm} 分钟</span>`;
       }
       return `<div class="source-item">
         <div class="source-head"><span title="${esc(s.display_name)}">${esc(s.display_name)}</span><b title="可信覆盖数">覆盖 ${s.count}</b></div>
@@ -678,19 +757,19 @@ async function loadStats(prefetched=null){
     const lagNote = lag ? '<span class="lag-note">主源较最新来源滞后</span>' : '';
     document.getElementById('stats').innerHTML = `
       <div class="stat stat-total"><div class="label">场外人民币 QDII</div><div class="value">${r.total_qdii} <small>只</small></div><div class="stat-note">个人场外人民币份额</div><div class="stat-foot">已排除场内 ETF</div></div>
-      <div class="stat stat-freshness"><div class="label">数据时效</div><div class="value sm">${fmtTime(r.latest_collect)}</div><div class="stat-note">主源：天天基金代销 ${lagNote}</div><div class="source-grid">${srcList||'<span class="muted">暂无来源数据</span>'}</div></div>
-      <div class="stat stat-status"><div class="label">状态分布</div><div class="status-list">${dist||'<span class="muted">暂无状态数据</span>'}</div></div>
-      <div class="stat stat-share"><div class="label">份额类别</div><div class="share-list">${cls||'<span class="muted">暂无份额数据</span>'}</div><div class="stat-foot">相关官方公告 <b>${r.official_announcements||0}</b> 条</div></div>`;
+      <div class="stat stat-freshness"><div class="label">数据时效</div><div class="value sm">${timeHtml(r.latest_collect)}</div><div class="stat-note">主源：天天基金代销 ${r.main_is_stale?'<span class="lag-note">主列表已过期</span>':lagNote}</div><div class="source-grid">${srcList||'<span class="muted">暂无来源数据</span>'}</div></div>
+      <div class="stat stat-status"><div class="label">申购状态分布</div><div class="status-list">${dist||'<span class="muted">暂无状态数据</span>'}</div></div>
+      <div class="stat stat-share"><div class="label">份额类别</div><div class="share-list">${cls||'<span class="muted">暂无份额数据</span>'}</div><div class="stat-foot"><a href="/announcements">相关官方公告 <b>${r.official_announcements||0}</b> 条</a></div></div>`;
     const lu = document.getElementById('last-update');
-    if(lu && r.latest_collect) lu.textContent = '更新于 ' + fmtTime(r.latest_collect);
+    if(lu){ lu.textContent = r.latest_collect?'主列表更新于 '+fmtTime(r.latest_collect):'主列表暂无有效更新时间'; lu.title=fullTime(r.latest_collect); }
   }catch(e){
     document.getElementById('stats').innerHTML = `<div class="stat"><div class="label">数据时效</div><div class="sub" style="color:var(--red)">统计加载失败,请稍后重试</div></div>`;
   }
 }
 
 const DASHBOARD_PAGE_SIZE = 10;
-const dashboardData = {top:[], changes:[], anomaly:[], cross:[]};
-const dashboardPages = {top:1, changes:1, anomaly:1, cross:1};
+const dashboardData = {changes:[], anomaly:[], cross:[]};
+const dashboardPages = {changes:1, anomaly:1, cross:1};
 
 function renderPager(id, page, total, pageSize, target){
   const pager = document.getElementById(id);
@@ -717,24 +796,22 @@ function dashboardPageItems(key){
 }
 
 function rowA11y(i){
-  return `tabindex="0" data-code="${esc(i.code)}" aria-label="${esc(i.code+' '+i.name)} 详情"`;
+  return `data-code="${esc(i.code)}"`;
+}
+function detailButton(i){
+  return `<button type="button" class="row-action" data-detail-button aria-expanded="false">查看详情</button>`;
 }
 
 function renderDashboardSection(key){
   const items = dashboardPageItems(key);
-  if(key==='top'){
-    document.getElementById('top-tbody').innerHTML = items.map(i => `<tr class="data-row" ${rowA11y(i)}>
-      <td class="code">${i.code}</td><td>${esc(i.name)}</td><td>${clsTag(i.share_class)}</td>
-      <td>${statusTag(i.subscribe_status)}</td><td class="limit-val">${fmtLimit(i)}</td>
-      <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">暂无数据</td></tr>';
-  }else if(key==='changes'){
-    document.getElementById('changes-tbody').innerHTML = items.map(i => `<tr class="data-row" ${rowA11y(i)}><td>${esc(i.name)}</td>
+  if(key==='changes'){
+    document.getElementById('changes-tbody').innerHTML = items.map(i => `<tr class="data-row" ${rowA11y(i)}><td>${esc(i.name)}${detailButton(i)}</td>
       <td>${clsTag(i.share_class)}</td>
       <td><div class="change-flow">${changeTag(i.change_type)}${observationTag(i.prev_status,i.prev_limit)}
         <span class="arrow">→</span>${observationTag(i.cur_status,i.cur_limit)}</div></td>
-      <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
+      <td class="muted">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=4 class="muted">暂无变化</td></tr>';
   }else if(key==='anomaly'){
-    document.getElementById('anomaly-tbody').innerHTML = items.map(i => `<tr class="data-row" ${rowA11y(i)}><td>${esc(i.name)}</td>
+    document.getElementById('anomaly-tbody').innerHTML = items.map(i => `<tr class="data-row" ${rowA11y(i)}><td>${esc(i.name)}${detailButton(i)}</td>
       <td>${clsTag(i.share_class)}</td><td>${statusTag(i.subscribe_status)}</td><td>${fmtLimit(i)}</td>
       <td class="muted">${fmtTime(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan=5 class="muted">暂无异常</td></tr>';
   }else if(key==='cross'){
@@ -749,7 +826,7 @@ function renderDashboardSection(key){
       const emCell = `${statusTag(i.em_status)} <span class="limit-val">${emTxt||'-'}</span>`;
       const gfCell = i.gf_status ? `${statusTag(i.gf_status, 'official')} <span class="limit-val ${cls}" title="${gfTitle}">${gfTxt||'-'}</span>` : '<span class="muted">-</span>';
       const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
-      return `<tr class="data-row" ${rowA11y(i)}><td class="code">${i.code}</td><td>${esc(i.name)}</td>
+      return `<tr class="data-row" ${rowA11y(i)}><td class="code">${i.code}</td><td>${esc(i.name)}${detailButton(i)}</td>
         <td>${clsTag(i.share_class)}</td><td>${emCell}</td><td>${gfCell}</td><td>${noteCell}</td></tr>`;
     }).join('') || '<tr><td colspan=6 class="muted">暂无来源差异</td></tr>';
   }
@@ -758,7 +835,7 @@ function renderDashboardSection(key){
 
 async function loadDashboard(prefetched=null){
   const setLoad = (id,n)=>{ const el=document.getElementById(id); if(el) el.innerHTML=`<tr><td colspan="${n}" class="muted" style="text-align:center;padding:14px">加载中…</td></tr>`; };
-  setLoad('top-tbody',6); setLoad('changes-tbody',4); setLoad('anomaly-tbody',5); setLoad('cross-tbody',6);
+  setLoad('changes-tbody',4); setLoad('anomaly-tbody',5); setLoad('cross-tbody',6);
   try{
     let r = prefetched;
     if(!r){
@@ -766,15 +843,15 @@ async function loadDashboard(prefetched=null){
       if(!response.ok) throw new Error(`HTTP ${response.status}`);
       r = await response.json();
     }
-    dashboardData.top = r.top_buyable||[];
     dashboardData.changes = r.recent_changes||[];
     dashboardData.anomaly = r.anomalies||[];
     dashboardData.cross = r.cross_check||[];
+    document.getElementById('anomaly-panel').hidden = dashboardData.anomaly.length===0;
     Object.keys(dashboardPages).forEach(key=>{ dashboardPages[key]=1; renderDashboardSection(key); });
   }catch(e){
     const fail = (id,n)=>{ const el=document.getElementById(id); if(el) el.innerHTML=`<tr><td colspan="${n}" class="muted" style="text-align:center;padding:14px;color:var(--red)">加载失败</td></tr>`; };
-    fail('top-tbody',6); fail('changes-tbody',4); fail('anomaly-tbody',5); fail('cross-tbody',6);
-    ['top','changes','anomaly','cross'].forEach(key=>{ document.getElementById(`${key}-pager`).innerHTML=''; });
+    fail('changes-tbody',4); fail('anomaly-tbody',5); fail('cross-tbody',6);
+    ['changes','anomaly','cross'].forEach(key=>{ document.getElementById(`${key}-pager`).innerHTML=''; });
   }
 }
 
@@ -813,7 +890,10 @@ async function search(page=1, prefetched=null){
   const requestId = ++searchRequestId;
   const q = document.getElementById('q').value.trim();
   const sc = document.getElementById('share_class').value;
-  const status = document.getElementById('status').value;
+  const purchaseStatus = document.getElementById('purchase_status').value;
+  const saleStatus = document.getElementById('sale_status').value;
+  const limitState = document.getElementById('limit_state').value;
+  const dataQuality = document.getElementById('data_quality').value;
   const sort = document.getElementById('sort').value;
   const offset = (page-1)*SEARCH_PAGE_SIZE;
   const tbody = document.getElementById('list-tbody');
@@ -821,11 +901,13 @@ async function search(page=1, prefetched=null){
   const hasRenderedResults = tbody.dataset.loaded === 'true';
   table.setAttribute('aria-busy', 'true');
   if(!hasRenderedResults){
-    tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
   }
   try{
     const params = new URLSearchParams({
-      q, quick:activeQuickFilter||'', share_class:sc, status, sort,
+      q, quick:activeQuickFilter||'', share_class:sc,
+      purchase_status:purchaseStatus, sale_status: saleStatus,
+      limit_state:limitState, data_quality:dataQuality, sort,
       limit:String(SEARCH_PAGE_SIZE), offset:String(offset)
     });
     let r = prefetched;
@@ -839,15 +921,17 @@ async function search(page=1, prefetched=null){
     const items = r.items||[];
     table.setAttribute('aria-busy', 'false');
     tbody.innerHTML =
-      items.map(i => `<tr class="data-row" tabindex="0" data-code="${esc(i.code)}" aria-label="${esc(i.code+' '+i.name)} 详情">
+      items.map(i => `<tr class="data-row" data-code="${esc(i.code)}">
         <td class="code">${i.code}</td>
-        <td>${esc(i.name)}${anomalyMark(i)}</td>
+        <td>${esc(i.name)}${anomalyMark(i)}${detailButton(i)}</td>
         <td class="type">${esc(i.type||'')}</td>
         <td>${clsTag(i.share_class)}</td>
-        <td>${statusTag(i.subscribe_status)}</td>
+        <td>${purchaseTag(i)}</td>
+        <td>${saleTag(i)}</td>
         <td class="limit-val">${fmtLimit(i)}</td>
         <td class="limit-val">${fmtGf(i)}</td>
-        <td class="muted">${fmtTime(i.collected_at)}${staleMark(i)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+        <td>${qualityTag(i)}</td>
+        <td class="muted">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
     tbody.dataset.loaded = 'true';
     const total = r.total_count!=null? r.total_count : items.length;
     const totalPages = Math.max(1, Math.ceil(total/SEARCH_PAGE_SIZE));
@@ -858,7 +942,7 @@ async function search(page=1, prefetched=null){
     table.setAttribute('aria-busy', 'false');
     if(!hasRenderedResults){
       document.getElementById('list-pager').innerHTML = '';
-      tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';
     }
   }
 }
@@ -868,10 +952,30 @@ document.getElementById('q').addEventListener('input', ()=>{
 });
 document.getElementById('q').addEventListener('keydown', e => { if(e.key==='Enter') search(); });
 document.getElementById('search-btn').addEventListener('click', ()=>search());
+document.getElementById('clear-filters').addEventListener('click',()=>{
+  document.getElementById('q').value='';activeQuickFilter='';syncQuickFilters();
+  ['share_class','purchase_status','sale_status','limit_state','data_quality'].forEach(id=>{document.getElementById(id).value=''});
+  document.getElementById('sort').value='buyable';search();
+});
 document.querySelectorAll('.quick-filter').forEach(btn=>{
   btn.addEventListener('click', ()=>setQuickFilter(btn.dataset.quick));
 });
-['share_class','status','sort'].forEach(id=>{
+document.querySelectorAll('.view-tab').forEach(tab=>{
+  tab.addEventListener('click',()=>{
+    document.querySelectorAll('.view-tab').forEach(item=>item.setAttribute('aria-selected',item===tab?'true':'false'));
+    document.querySelectorAll('.view-section').forEach(section=>{ section.hidden=section.id!==`view-${tab.dataset.view}`; });
+  });
+});
+document.getElementById('stats').addEventListener('click',e=>{
+  const purchase=e.target.closest&&e.target.closest('[data-filter-purchase]');
+  const share=e.target.closest&&e.target.closest('[data-filter-share]');
+  if(!purchase&&!share) return;
+  document.querySelector('.view-tab[data-view="quota"]').click();
+  if(purchase) document.getElementById('purchase_status').value=purchase.dataset.filterPurchase;
+  if(share) document.getElementById('share_class').value=share.dataset.filterShare==='-'?'无':share.dataset.filterShare;
+  search();
+});
+['share_class','purchase_status','sale_status','limit_state','data_quality','sort'].forEach(id=>{
   document.getElementById(id).addEventListener('change', ()=>search());
 });
 document.addEventListener('click', e=>{
@@ -891,15 +995,6 @@ document.addEventListener('click', e=>{
   const tr = e.target.closest && e.target.closest('tr.data-row');
   if(tr && tr.dataset.code){ showDetail(tr.dataset.code, tr); }
 });
-/* 键盘可访问: data-row 聚焦后 Enter/Space 展开详情(原仅 onclick, 键盘不可达) */
-document.addEventListener('keydown', e=>{
-  if((e.key==='Enter'||e.key===' ') && e.target.matches && e.target.matches('tr.data-row')){
-    e.preventDefault();
-    const code = e.target.dataset.code;
-    if(code) showDetail(code, e.target);
-  }
-});
-
 /* 回到顶部 */
 const backTop = document.getElementById('back-top');
 window.addEventListener('scroll', ()=>{ backTop.classList.toggle('show', window.scrollY > 400); });
@@ -914,11 +1009,10 @@ async function loadBootstrap(){
     if(!response.ok) throw new Error(`HTTP ${response.status}`);
     const r = await response.json();
     await Promise.all([
-      loadStats(r.stats), loadDashboard(r.dashboard),
-      loadTrends(r.trends), search(1, r.qdii)
+      loadStats(r.stats), loadDashboard(r.dashboard), search(1, r.qdii)
     ]);
   }catch(e){
-    await Promise.allSettled([loadStats(), loadDashboard(), loadTrends(), search()]);
+    await Promise.allSettled([loadStats(), loadDashboard(), search()]);
   }
 }
 loadBootstrap();

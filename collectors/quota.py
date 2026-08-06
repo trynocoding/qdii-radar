@@ -74,17 +74,27 @@ def apply_sale_status(parsed, is_sale):
         return None
     if not is_sale:
         rule_text = (parsed or {}).get("raw_text") or "未获取"
+        rule_status = (parsed or {}).get("subscribe_status")
+        purchase_status = (
+            "purchasable" if rule_status in {"开放申购", "限大额"}
+            else "suspended" if rule_status == "暂停申购" else "unknown"
+        )
+        limit_state = "not_applicable"
         return {
             "subscribe_status": "暂不销售",
             "daily_limit_yuan": None,
             "daily_limit_raw": None,
             "raw_text": f"天天基金产品页 fundIsSale=false；基金申购规则：{rule_text}",
+            "purchase_status": purchase_status,
+            "sale_status": "not_sold",
+            "limit_state": limit_state,
         }
     if parsed is None:
         return None
     result = dict(parsed)
     rule_text = parsed.get("raw_text") or "-"
     result["raw_text"] = f"天天基金产品页 fundIsSale=true；基金申购规则：{rule_text}"
+    result["sale_status"] = "on_sale"
     return result
 
 

@@ -54,12 +54,16 @@ class TestParseTradeStatus(unittest.TestCase):
         self.assertEqual(parsed["subscribe_status"], "暂不销售")
         self.assertIsNone(parsed["daily_limit_yuan"])
         self.assertIn("基金申购规则", parsed["raw_text"])
+        self.assertEqual(parsed["purchase_status"], "purchasable")
+        self.assertEqual(parsed["sale_status"], "not_sold")
+        self.assertEqual(parsed["limit_state"], "not_applicable")
 
     def test_channel_on_sale_keeps_fund_rule(self):
         rule = parse_trade_status(_load("jbgk_000041.html"))
         parsed = apply_sale_status(rule, True)
         self.assertEqual(parsed["subscribe_status"], "限大额")
         self.assertEqual(parsed["daily_limit_yuan"], 10000.0)
+        self.assertEqual(parsed["sale_status"], "on_sale")
 
     def test_sale_flag_parser(self):
         self.assertFalse(parse_sale_status('var fundIsSale = false;'))
