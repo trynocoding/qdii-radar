@@ -10,6 +10,13 @@ import fcntl
 from config import COLLECT_LOG_RETENTION_DAYS, DB_PATH, HISTORY_RETENTION_DAYS
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracking_targets (
+    id            TEXT PRIMARY KEY,
+    slug          TEXT NOT NULL UNIQUE,
+    display_name  TEXT NOT NULL,
+    aliases_json  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS funds (
     code        TEXT PRIMARY KEY,          -- 基金代码
     name        TEXT NOT NULL,             -- 基金简称
@@ -24,6 +31,7 @@ CREATE TABLE IF NOT EXISTS funds (
     active      INTEGER DEFAULT 1,         -- 是否仍在最新全量清单中
     last_seen_at TEXT,                     -- 最近一次在全量清单中出现
     eid_fund_id TEXT,                      -- 证监会电子披露平台内部基金 ID
+    tracking_target_id TEXT,                -- 标准化跟踪标的，仅在明确识别时填充
     updated_at  TEXT                       -- 清单更新时间(ISO)
 );
 
@@ -101,6 +109,7 @@ CREATE TABLE IF NOT EXISTS etf_metadata (
     short_name        TEXT NOT NULL,
     official_name     TEXT,
     tracking_target   TEXT,
+    tracking_target_id TEXT,
     manager           TEXT,
     listing_date      TEXT,
     confirmation      TEXT NOT NULL,
@@ -121,8 +130,10 @@ CREATE TABLE IF NOT EXISTS etf_quotes (
     change_pct        REAL,
     amount            REAL,
     iopv              REAL,
+    iopv_origin       TEXT,
     premium_pct       REAL,
-    trade_status      TEXT NOT NULL DEFAULT 'unknown',
+    security_status   TEXT NOT NULL DEFAULT 'unknown',
+    raw_phase_code    TEXT,
     quote_at          TEXT NOT NULL,
     price_at          TEXT,
     iopv_at           TEXT,
@@ -311,8 +322,12 @@ def _create_query_indexes(conn):
             ON official_quota_rules(fund_code, effective_at DESC, announcement_id DESC);
         CREATE INDEX IF NOT EXISTS idx_funds_public_scope
             ON funds(is_qdii, active, trade_mode, currency, code);
+        CREATE INDEX IF NOT EXISTS idx_funds_tracking_target
+            ON funds(tracking_target_id, trade_mode, active, code);
         CREATE INDEX IF NOT EXISTS idx_published_qdii_funds_scope
             ON published_qdii_funds(is_qdii, active, trade_mode, currency, code);
+        CREATE INDEX IF NOT EXISTS idx_published_qdii_target
+            ON published_qdii_funds(tracking_target_id, code);
         CREATE INDEX IF NOT EXISTS idx_published_quota_scope
             ON published_quota_current(source, investor_type, operation, fund_code);
         CREATE INDEX IF NOT EXISTS idx_published_quota_status
@@ -329,6 +344,8 @@ def _create_query_indexes(conn):
                 fund_code, effective_at DESC, announcement_id DESC);
         CREATE INDEX IF NOT EXISTS idx_published_etf_metadata_scope
             ON published_etf_metadata(active, exchange, tracking_target, code);
+        CREATE INDEX IF NOT EXISTS idx_published_etf_target
+            ON published_etf_metadata(tracking_target_id, active, code);
         CREATE INDEX IF NOT EXISTS idx_published_etf_quotes_sort
             ON published_etf_quotes(premium_pct, amount, change_pct, code);
         CREATE INDEX IF NOT EXISTS idx_published_etf_daily_date
@@ -385,6 +402,8 @@ def init_db():
                 conn.execute("PRAGMA wal_autocheckpoint=1000")
                 conn.execute("PRAGMA journal_size_limit=67108864")
                 conn.executescript(SCHEMA)
+                from tracking_targets import seed_tracking_targets
+                seed_tracking_targets(conn)
                 _create_query_indexes(conn)
                 from snapshots import initialize_snapshots
                 initialize_snapshots(conn)

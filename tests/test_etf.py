@@ -33,6 +33,7 @@ class TestEtfParsers(TemporaryDatabaseCase):
         rows = parse_sse_metadata(fixture("sse_etf_list.json"))
         self.assertEqual([row["code"] for row in rows], ["513100"])
         self.assertEqual(rows[0]["tracking_target"], "纳斯达克100指数")
+        self.assertEqual(rows[0]["tracking_target_id"], "nasdaq-100")
         self.assertEqual(rows[0]["listing_date"], "2013-05-15")
 
     def test_szse_product_confirmation_excludes_hong_kong_connect_etf(self):
@@ -59,7 +60,7 @@ class TestEtfParsers(TemporaryDatabaseCase):
         self.assertAlmostEqual(by_code["513100"]["premium_pct"], 1.5)
         self.assertIsNone(by_code["513110"]["price"])
         self.assertIsNone(by_code["513110"]["premium_pct"])
-        self.assertEqual(by_code["513110"]["trade_status"], "suspended")
+        self.assertEqual(by_code["513110"]["security_status"], "suspended")
         self.assertIsNone(by_code["513500"]["iopv"])
         self.assertIsNone(by_code["513500"]["premium_pct"])
 
@@ -71,9 +72,35 @@ class TestEtfParsers(TemporaryDatabaseCase):
 
     def test_szse_quote_uses_price_and_iopv_from_matching_observation(self):
         row = parse_szse_quote(fixture("szse_etf_quote.json"))
-        self.assertEqual(row["trade_status"], "trading")
+        self.assertEqual(row["security_status"], "normal")
+        self.assertEqual(row["raw_phase_code"], "03")
         self.assertAlmostEqual(row["premium_pct"], (0.87 / 0.86 - 1) * 100)
-        self.assertEqual(row["price_at"], row["iopv_at"])
+        self.assertNotEqual(row["price_at"], row["iopv_at"])
+        self.assertEqual(row["iopv_at"], "2026-08-10T10:15:00+08:00")
+        self.assertEqual(row["iopv_origin"], "intraday_point")
+
+    def test_unknown_exchange_phase_and_unproven_iopv_fail_closed(self):
+        sse = fixture("sse_etf_quotes.json")
+        sse["list"][0][11] = ""
+        self.assertEqual(parse_sse_quotes(sse)[0]["security_status"], "unknown")
+
+        szse = fixture("szse_etf_quote.json")
+        szse["data"]["tradingPhaseCode1"] = "99"
+        szse["data"]["picupdata"] = []
+        row = parse_szse_quote(szse)
+        self.assertEqual(row["security_status"], "unknown")
+        self.assertEqual(row["iopv_origin"], "response_field")
+        self.assertIsNone(row["iopv_at"])
+        self.assertIsNone(row["premium_pct"])
+
+    def test_exchange_phase_describes_security_not_current_market_session(self):
+        rows = parse_sse_quotes(fixture("sse_etf_quotes.json"))
+        by_code = {row["code"]: row for row in rows}
+        self.assertEqual(by_code["513100"]["security_status"], "normal")
+        self.assertEqual(by_code["513100"]["raw_phase_code"], "T111")
+        self.assertEqual(by_code["513110"]["security_status"], "suspended")
+        self.assertEqual(by_code["513110"]["raw_phase_code"], "P011")
+        self.assertNotIn("trade_status", by_code["513100"])
 
     def test_announcements_keep_only_official_risk_and_suspension(self):
         rows = parse_sse_announcements(
@@ -106,14 +133,18 @@ class TestEtfApi(TemporaryDatabaseCase):
         with db.get_conn() as conn:
             conn.executemany(
                 "INSERT INTO etf_metadata(code,exchange,short_name,tracking_target,"
-                "confirmation,source,source_url,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                "tracking_target_id,confirmation,source,source_url,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 [
                     ("513100", "SSE", "纳指ETF国泰", "纳斯达克100指数",
-                     "sse_cross_border_etf", "sse", "https://www.sse.com.cn/", now),
-                    ("513110", "SSE", "纳指ETF华泰柏瑞", "纳斯达克100指数",
-                     "sse_cross_border_etf", "sse", "https://www.sse.com.cn/", now),
+                     "nasdaq-100", "sse_cross_border_etf", "sse",
+                     "https://www.sse.com.cn/", now),
+                    ("513110", "SSE", "纳指ETF华泰柏瑞", "NDX",
+                     "nasdaq-100", "sse_cross_border_etf", "sse",
+                     "https://www.sse.com.cn/", now),
                     ("159605", "SZSE", "中概互联ETF广发", "930796",
-                     "szse_product_and_overseas_candidate", "szse", "https://www.szse.cn/", now),
+                     None, "szse_product_and_overseas_candidate", "szse",
+                     "https://www.szse.cn/", now),
                 ],
             )
         rows = parse_sse_quotes(fixture("sse_etf_quotes.json"), {"513100", "513110"})
@@ -124,6 +155,11 @@ class TestEtfApi(TemporaryDatabaseCase):
                 row["price_at"] = quote_at
             if row.get("iopv_at"):
                 row["iopv_at"] = quote_at
+        szse = parse_szse_quote(fixture("szse_etf_quote.json"))
+        szse["quote_at"] = quote_at
+        szse["price_at"] = quote_at
+        szse["iopv_at"] = quote_at
+        rows.append(szse)
         _save_quotes(rows, now=datetime.now(BJT))
         self.publish_etf()
 
@@ -134,12 +170,119 @@ class TestEtfApi(TemporaryDatabaseCase):
         )
         self.assertEqual(result["total_count"], 2)
         self.assertEqual([item["code"] for item in result["items"]], ["513100"])
+        self.assertIn("纳斯达克100", result["filters"]["tracking_targets"])
+        self.assertNotIn("NDX", result["filters"]["tracking_targets"])
         self.assertTrue(result["items"][0]["premium_reliable"])
         second = app.list_etfs(
             q="纳指", exchange="SSE", tracking_target="纳斯达克100指数",
             sort="premium_desc", limit=1, offset=1,
         )
         self.assertEqual(second["items"][0]["premium_display"], "暂无可靠数据")
+
+    def test_risk_sort_excludes_unreliable_premium_before_pagination(self):
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE etf_quotes SET price=2,iopv=1,premium_pct=100,"
+                "price_at=quote_at,iopv_at='2026-08-10T09:00:00+08:00' "
+                "WHERE code='513110'"
+            )
+        self.publish_etf()
+        result = app.list_etfs(
+            exchange="SSE", sort="premium_risk_desc", limit=1, offset=0,
+        )
+        self.assertEqual(result["items"][0]["code"], "513100")
+        self.assertEqual(result["items"][0]["premium_quality"], "reliable")
+
+    def test_minute_precision_iopv_time_remains_auditable_and_reliable(self):
+        with db.get_conn() as conn:
+            quote_at = conn.execute(
+                "SELECT quote_at FROM etf_quotes WHERE code='513100'"
+            ).fetchone()[0]
+            iopv_at = (
+                datetime.fromisoformat(quote_at) - timedelta(seconds=30)
+            ).isoformat(timespec="seconds")
+            conn.execute(
+                "UPDATE etf_quotes SET iopv_at=? WHERE code='513100'",
+                (iopv_at,),
+            )
+        self.publish_etf()
+        item = app.list_etfs(q="513100", limit=20, offset=0)["items"][0]
+        self.assertNotEqual(item["price_at"], item["iopv_at"])
+        self.assertTrue(item["premium_snapshot_match"])
+        self.assertTrue(item["premium_reliable"])
+
+    def test_list_exposes_premium_risk_and_latest_official_warning(self):
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE etf_quotes SET price=2.2,iopv=2,premium_pct=10 "
+                "WHERE code='513100'"
+            )
+            conn.execute(
+                "INSERT INTO etf_announcements(source_key,code,exchange,title,"
+                "announcement_date,url,category,source,fetched_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                ("risk-513100", "513100", "SSE", "二级市场溢价风险提示", "2026-08-10",
+                 "https://www.sse.com.cn/risk.pdf", "risk", "sse",
+                 "2026-08-10T09:00:00+08:00"),
+            )
+            conn.execute(
+                "INSERT INTO etf_announcements(source_key,code,exchange,title,"
+                "announcement_date,url,category,source,fetched_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                ("suspension-513100", "513100", "SSE", "临时停牌公告", "2026-08-11",
+                 "https://www.sse.com.cn/suspension.pdf", "suspension", "sse",
+                 "2026-08-11T09:00:00+08:00"),
+            )
+        self.publish_etf()
+        item = app.list_etfs(q="513100", limit=20, offset=0)["items"][0]
+        self.assertEqual(item["premium_risk_level"], "critical")
+        self.assertEqual(item["premium_quality"], "reliable")
+        self.assertEqual(item["risk_announcement"]["title"], "二级市场溢价风险提示")
+        self.assertEqual(item["risk_announcement"]["category"], "risk")
+        self.assertEqual(item["status_announcement"]["title"], "临时停牌公告")
+
+    @patch("app._now")
+    def test_list_uses_one_market_session_for_both_exchanges(self, now):
+        now.return_value = datetime(2026, 8, 10, 12, 0, tzinfo=BJT)
+        result = app.list_etfs(limit=100, offset=0)
+        by_code = {item["code"]: item for item in result["items"]}
+        self.assertEqual(by_code["513100"]["market_session"], "lunch_break")
+        self.assertEqual(by_code["159605"]["market_session"], "lunch_break")
+        self.assertEqual(by_code["513100"]["security_status"], "normal")
+        self.assertEqual(by_code["159605"]["security_status"], "normal")
+        self.assertNotIn("trade_status", by_code["513100"])
+
+    @patch("app._now")
+    def test_list_freezes_market_session_at_one_response_time(self, now):
+        now.side_effect = [
+            datetime(2026, 8, 10, 11, 29, 59, tzinfo=BJT),
+            datetime(2026, 8, 10, 11, 30, 0, tzinfo=BJT),
+            datetime(2026, 8, 10, 11, 30, 1, tzinfo=BJT),
+        ]
+        sessions = {
+            item["market_session"]
+            for item in app.list_etfs(limit=100, offset=0)["items"]
+        }
+        self.assertEqual(sessions, {"continuous"})
+        self.assertEqual(now.call_count, 1)
+
+    @patch("app._now")
+    def test_weekday_session_requires_current_fresh_quote_confirmation(self, now):
+        now.return_value = datetime(2026, 8, 10, 10, 0, tzinfo=BJT)
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE etf_quotes SET is_stale=1 WHERE code='513100'"
+            )
+        self.publish_etf()
+        item = app.list_etfs(q="513100", limit=20, offset=0)["items"][0]
+        self.assertEqual(item["scheduled_market_session"], "continuous")
+        self.assertEqual(item["market_session"], "unconfirmed")
+        self.assertEqual(item["market_session_quality"], "unconfirmed")
+
+        now.return_value = datetime(2026, 8, 10, 12, 0, tzinfo=BJT)
+        lunch_item = app.list_etfs(q="513100", limit=20, offset=0)["items"][0]
+        self.assertEqual(lunch_item["scheduled_market_session"], "lunch_break")
+        self.assertEqual(lunch_item["market_session"], "unconfirmed")
 
     def test_detail_returns_30_day_history_peers_and_announcements(self):
         with db.get_conn() as conn:
@@ -188,5 +331,8 @@ class TestEtfTemplate(TemporaryDatabaseCase):
         self.assertIn("tab.dataset.view==='etf'&&!etfLoaded", html)
         self.assertIn("if(!hadRows)", html)
         self.assertIn("#etf-table tbody tr.etf-data-row", html)
-        self.assertNotIn("2%风险", html)
-        self.assertNotIn("5%风险", html)
+        self.assertIn("溢价风险 高→低", html)
+        self.assertIn("premium-risk-critical", html)
+        self.assertIn("item.risk_announcement", html)
+        self.assertIn("marketSessionTag(item.market_session)", html)
+        self.assertIn("securityStatusTag(item.security_status)", html)

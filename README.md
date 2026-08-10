@@ -1,6 +1,8 @@
-# QDII 额度雷达
+# QDII 场内外监控雷达
 
-面向场外个人投资者的自用查询工具：集中展示人民币 QDII 基金在代销与基金公司网上直销渠道的申购状态、个人单日额度及变化，避免逐只打开基金页面核对。场内 ETF、非人民币份额、后端份额和已下架基金不进入产品主视图；ETF 联接基金仍属于场外基金。
+面向个人投资者的 QDII 查询与监控工具：集中展示人民币场外基金在代销及基金公司网上直销渠道的申购状态、个人单日额度和变化，同时展示场内 QDII ETF 的价格、IOPV、折溢价风险、流动性与行情可信状态。非人民币份额、后端份额和已下架基金不进入场外主视图；ETF 联接基金仍属于场外基金。
+
+纳斯达克100、标普500等已确认的跟踪标的使用统一主数据聚合。首页的标的链接进入 `/targets/{slug}`，在同一视图对照场外份额与场内 ETF；未明确识别的指数不会靠名称猜测归类。
 
 ## 数据来源与边界
 
@@ -10,6 +12,7 @@
 | 代销观测 | 天天基金产品页 + F10 页 | 产品页确认渠道是否销售，F10 页提供申购规则与额度 |
 | 官网观测 | 广发、博时、易方达官网 | 易方达明确区分网上直销；广发、博时仅提供未标明渠道的公开规则字段 |
 | 官方证据 | 中国证监会基金电子披露网站 | 保存申购公告原文；对已验证版式提取份额、渠道、金额和生效日期 |
+| 场内产品与行情 | 上海证券交易所、深圳证券交易所 | 确认跨境 ETF 范围，采集价格、IOPV、成交额、证券状态和官方风险公告 |
 
 不同销售渠道可以执行不同额度，因此界面展示“来源差异”，不把官网规则当作代销数据的补全或真值。广发、博时响应没有销售渠道标记时，页面明确提示“未标明销售渠道”。公告标题也不会被自动推断成结构化规则；只有已验证正文同时给出份额、生效时间、适用口径，以及明确金额或暂停状态时才入库，缺少关键字段则保留原文证据并明确显示数据不足。纳斯达克100公告正文解析器当前覆盖建信、华夏、华安、广发、招商、摩根、汇添富、万家、宝盈、大成和华泰柏瑞人民币份额；标普500覆盖华夏、摩根、博时、大成、天弘和国泰，易方达由官网直销接口提供。全渠道新规会按生效日期覆盖较早的直销专属规则。
 
@@ -17,6 +20,8 @@
 `sale_status` 表示对应渠道是否代销，`limit_state` 区分明确金额、来源未披露、
 不适用和未知，`quality`/页面 `data_quality` 表示有效、过期、异常或来源冲突。
 “可申购但限额未披露”不会作为无限额参与金额排序。
+
+场内行情将当前市场会话 `market_session` 与单只证券状态 `security_status` 分开表达，不再把交易所原始阶段码直接解释为全市场开闭市。常规交易时段只有在当日行情新鲜时才显示为已确认，节假日或数据异常时显示“行情状态待确认”。折溢价仅在最新价与 IOPV 同时存在、观测时间可核对且行情未过期时标为可靠；默认“溢价风险 高→低”会先排可靠数据，高溢价表示二级市场买入成本风险，不代表收益排名。
 
 ## 本地运行
 
@@ -42,23 +47,27 @@ QDII_DOCS=1 .venv/bin/python app.py
 | `python scheduler.py efundsquota` | 易方达网上直销额度 |
 | `python scheduler.py announcements --limit 20` | 官方公告元数据 |
 | `python scheduler.py officialrules` | 解析已支持公告正文为份额级规则 |
+| `python scheduler.py etfmeta` | 更新交易所跨境 ETF 元数据与标准跟踪标的 |
+| `python scheduler.py etfquotes` | 更新场内价格、IOPV、成交额与证券状态 |
+| `python scheduler.py etfannouncements` | 更新场内 ETF 官方风险与停牌公告 |
 | `python scheduler.py maintenance` | 清理过期变化历史与运行日志 |
 | `python scheduler.py serve` | 启动定时调度器 |
 
 ## 数据与架构
 
-- `funds` 保存产品范围、交易模式和清单活跃状态。
+- `tracking_targets` 保存场内外共用的标准跟踪标的及别名；`funds` 保存产品范围、交易模式、标准标的关联和清单活跃状态。
 - `quota_current` 保存每个基金、来源、渠道、个人投资者和申购操作的当前可信状态。
 - `quota_snapshots` 仅在状态或额度变化时追加，避免小时级重复数据；默认保留两年。
 - `collect_log` 先写 `running` 批次，再记录成功、无数据和失败数，便于发现中断或解析退化。
 - `official_announcements` 是独立证据层，不覆盖渠道实时观测。
 - `official_quota_rules` 保存从公告正文提取的份额级规则(目标代码、渠道范围、业务口径与生效日期)，独立于代销观测；同一份额的多份规则查询时按生效日期取最新。
+- `etf_metadata`、`etf_quotes`、`etf_daily` 和 `etf_announcements` 分别保存场内产品、当前行情、日线和官方公告；原始行情阶段码只作为审计字段保留。
 - `published_*` 表是查询端只读快照：QDII 与 ETF 分域原子发布，失败批次不会覆盖上一版；`dataset_state` 保存 `qdii_snapshot_id`、`etf_snapshot_id` 和组合 `dataset_version`。
 - QDII bootstrap、统计、列表和详情共享同一个 QDII 读事务；API 同时返回域快照时间及各来源的 `observed_at`、`effective_at`、`freshness`。`/api/version` 可低成本检查产品组合版本。
 - `analytics_visitor_day`/`analytics_daily`/`analytics_dimension_daily` 是默认关闭的第一方访问统计，不保存原始 IP、完整 UA 或 referrer，详见 [docs/visitor-analytics.md](docs/visitor-analytics.md)。
 - 项目处于开发阶段，schema 变化后直接重建 `data/` 中的 SQLite 数据库；不维护旧库字段迁移或历史状态回填。
 
-首页以“查额度”为默认任务，并将最新变化、来源差异和数据运行说明拆为独立视图；
+首页以“查额度”为默认任务，并将最新变化、来源差异、场内 ETF 和数据运行说明拆为独立视图；
 `/announcements` 提供可检索的官方公告证据索引，`/analytics` 仍仅供认证后的管理端使用，`/privacy` 说明隐私与采集边界。
 
 采集器位于 `collectors/`，快照发布接口在 `snapshots.py`，FastAPI 查询层在 `app.py`，APScheduler 调度在 `scheduler.py`，单页界面在 `templates/index.html`。SQLite 使用 WAL，适合单机的一写多读；不要让多个调度器同时写同一个数据库。

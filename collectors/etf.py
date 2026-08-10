@@ -18,6 +18,7 @@ from config import (
     SZSE_REPORT_URL,
 )
 from db import get_conn
+from tracking_targets import canonical_target_id
 
 log = logging.getLogger(__name__)
 BJT = timezone(timedelta(hours=8))
@@ -46,10 +47,20 @@ def _exchange_time(date_value, time_value):
     return value.replace(tzinfo=BJT).isoformat(timespec="seconds")
 
 
-def _premium(price, iopv, *, price_at, iopv_at, source_matches=True):
-    """只在同源同时间且两值均为正数时计算折溢价。"""
+def _premium(price, iopv, *, price_at, iopv_at, source_matches=True,
+             max_skew_seconds=0):
+    """只在同源、时间可核对且两值均为正数时计算折溢价。"""
     if (not source_matches or price is None or iopv is None
-            or price <= 0 or iopv <= 0 or not price_at or price_at != iopv_at):
+            or price <= 0 or iopv <= 0 or not price_at or not iopv_at):
+        return None
+    try:
+        skew = abs(
+            (datetime.fromisoformat(price_at) - datetime.fromisoformat(iopv_at))
+            .total_seconds()
+        )
+    except (TypeError, ValueError):
+        return None
+    if skew > max_skew_seconds:
         return None
     return (price / iopv - 1) * 100
 
@@ -68,12 +79,14 @@ def parse_sse_metadata(payload):
             listing = f"{listing[:4]}-{listing[4:6]}-{listing[6:]}"
         else:
             listing = None
+        tracking_target = item.get("INDEX_NAME") or item.get("INDEX_CODE") or None
         rows.append({
             "code": code,
             "exchange": "SSE",
             "short_name": item.get("secNameFull") or item.get("fundAbbr") or code,
             "official_name": None,
-            "tracking_target": item.get("INDEX_NAME") or item.get("INDEX_CODE") or None,
+            "tracking_target": tracking_target,
+            "tracking_target_id": canonical_target_id(tracking_target),
             "manager": item.get("companyName") or None,
             "listing_date": listing,
             "confirmation": "sse_cross_border_etf",
@@ -108,12 +121,14 @@ def parse_szse_metadata(payload, candidate):
     short_name = _html_text(item.get("kzjcurl")).split(" ")[0] or candidate.get("name") or code
     if "港股通" in short_name or "港股通" in (candidate.get("name") or ""):
         return None
+    tracking_target = (item.get("nhzs") or "").strip() or None
     return {
         "code": code,
         "exchange": "SZSE",
         "short_name": short_name,
         "official_name": None,
-        "tracking_target": (item.get("nhzs") or "").strip() or None,
+        "tracking_target": tracking_target,
+        "tracking_target_id": canonical_target_id(tracking_target),
         "manager": item.get("glrmc") or None,
         "listing_date": None,
         "confirmation": "szse_product_and_overseas_candidate",
@@ -139,14 +154,13 @@ SSE_QUOTE_FIELDS = (
 )
 
 
-def _sse_status(value):
-    phase = str(value or "")
-    if phase.startswith("T"):
-        return "trading"
+def _sse_security_status(value):
+    """从产品阶段识别证券自身状态，不把它当作交易所当前会话。"""
+    phase = str(value or "").strip()
     if phase.startswith("P"):
         return "suspended"
-    if phase:
-        return "closed"
+    if phase.startswith("T"):
+        return "normal"
     return "unknown"
 
 
@@ -170,10 +184,12 @@ def parse_sse_quotes(payload, allowed_codes=None):
             "change_pct": _number(values[7]),
             "amount": _number(values[9]),
             "iopv": iopv,
+            "iopv_origin": "exchange_quote_row",
             "premium_pct": _premium(
                 price, iopv, price_at=quote_at, iopv_at=quote_at
             ),
-            "trade_status": _sse_status(values[11]),
+            "security_status": _sse_security_status(values[11]),
+            "raw_phase_code": str(values[11] or "").strip() or None,
             "quote_at": quote_at,
             "price_at": quote_at,
             "iopv_at": quote_at,
@@ -198,21 +214,27 @@ def parse_szse_quote(payload):
     points = data.get("picupdata") or []
     last_point = points[-1] if points else None
     iopv = _number(data.get("netValue"), positive=True)
-    iopv_at = quote_at
+    iopv_origin = "response_field"
+    iopv_at = None
     if last_point and len(last_point) >= 8 and quote_dt:
         try:
             point_time = datetime.strptime(last_point[0], "%H:%M").time()
             point_dt = datetime.combine(quote_dt.date(), point_time, tzinfo=BJT)
             if abs((point_dt - quote_dt).total_seconds()) <= 120:
                 iopv = _number(last_point[7], positive=True)
-                iopv_at = quote_at
+                iopv_at = point_dt.isoformat(timespec="seconds")
+                iopv_origin = "intraday_point"
             else:
                 iopv_at = None
         except (TypeError, ValueError):
             iopv_at = None
     price = _number(data.get("now"), positive=True)
     phase = str(data.get("tradingPhaseCode1") or "")
-    status = "trading" if phase == "03" else "suspended" if phase == "06" else "closed"
+    status = (
+        "suspended" if phase == "06"
+        else "normal" if phase in {"03", "11"}
+        else "unknown"
+    )
     return {
         "code": code,
         "exchange": "SZSE",
@@ -222,10 +244,13 @@ def parse_szse_quote(payload):
         "change_pct": _number(data.get("deltaPercent")),
         "amount": _number(data.get("amount")),
         "iopv": iopv,
+        "iopv_origin": iopv_origin,
         "premium_pct": _premium(
-            price, iopv, price_at=quote_at, iopv_at=iopv_at
+            price, iopv, price_at=quote_at, iopv_at=iopv_at,
+            max_skew_seconds=60,
         ),
-        "trade_status": status,
+        "security_status": status,
+        "raw_phase_code": phase or None,
         "quote_at": quote_at,
         "price_at": quote_at,
         "iopv_at": iopv_at,
@@ -314,12 +339,15 @@ def _upsert_metadata(exchange, rows, *, full_refresh=True):
             conn.execute("UPDATE etf_metadata SET active=0 WHERE exchange=?", (exchange,))
         conn.executemany(
             "INSERT INTO etf_metadata(code,exchange,short_name,official_name,"
-            "tracking_target,manager,listing_date,confirmation,source,source_url,active,updated_at) "
-            "VALUES (:code,:exchange,:short_name,:official_name,:tracking_target,:manager,"
+            "tracking_target,tracking_target_id,manager,listing_date,confirmation,source,"
+            "source_url,active,updated_at) "
+            "VALUES (:code,:exchange,:short_name,:official_name,:tracking_target,"
+            ":tracking_target_id,:manager,"
             ":listing_date,:confirmation,:source,:source_url,1,:updated_at) "
             "ON CONFLICT(code) DO UPDATE SET exchange=excluded.exchange,"
             "short_name=excluded.short_name,official_name=excluded.official_name,"
-            "tracking_target=excluded.tracking_target,manager=excluded.manager,"
+            "tracking_target=excluded.tracking_target,"
+            "tracking_target_id=excluded.tracking_target_id,manager=excluded.manager,"
             "listing_date=excluded.listing_date,confirmation=excluded.confirmation,"
             "source=excluded.source,source_url=excluded.source_url,active=1,"
             "updated_at=excluded.updated_at",
@@ -391,6 +419,7 @@ def collect_etf_metadata(limit=None):
             "confirmation": "szse_cross_border_etf_pcf",
             "source_url": "https://www.szse.cn/disclosure/fund/currency/index.html",
         })
+        row["tracking_target_id"] = canonical_target_id(row["tracking_target"])
         sz_rows.append(row)
         successes += 1
     if not failures or sz_rows:
@@ -414,13 +443,18 @@ def _save_quotes(rows, *, now=None):
     with get_conn() as conn:
         conn.executemany(
             "INSERT INTO etf_quotes(code,exchange,source,price,previous_close,change_pct,"
-            "amount,iopv,premium_pct,trade_status,quote_at,price_at,iopv_at,is_stale,updated_at) "
+            "amount,iopv,iopv_origin,premium_pct,security_status,raw_phase_code,quote_at,"
+            "price_at,iopv_at,"
+            "is_stale,updated_at) "
             "VALUES (:code,:exchange,:source,:price,:previous_close,:change_pct,:amount,:iopv,"
-            ":premium_pct,:trade_status,:quote_at,:price_at,:iopv_at,0,:updated_at) "
+            ":iopv_origin,:premium_pct,:security_status,:raw_phase_code,:quote_at,:price_at,"
+            ":iopv_at,0,:updated_at) "
             "ON CONFLICT(code) DO UPDATE SET exchange=excluded.exchange,source=excluded.source,"
             "price=excluded.price,previous_close=excluded.previous_close,change_pct=excluded.change_pct,"
-            "amount=excluded.amount,iopv=excluded.iopv,premium_pct=excluded.premium_pct,"
-            "trade_status=excluded.trade_status,quote_at=excluded.quote_at,price_at=excluded.price_at,"
+            "amount=excluded.amount,iopv=excluded.iopv,iopv_origin=excluded.iopv_origin,"
+            "premium_pct=excluded.premium_pct,"
+            "security_status=excluded.security_status,raw_phase_code=excluded.raw_phase_code,"
+            "quote_at=excluded.quote_at,price_at=excluded.price_at,"
             "iopv_at=excluded.iopv_at,is_stale=0,updated_at=excluded.updated_at",
             [{**row, "updated_at": saved_at} for row in rows if row.get("quote_at")],
         )

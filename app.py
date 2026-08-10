@@ -28,8 +28,11 @@ from starlette.concurrency import run_in_threadpool
 import analytics as site_analytics
 from db import get_read_conn, init_db
 from snapshots import (
-    cache_token, snapshot_context, snapshot_response, source_freshness,
+    cache_token, snapshot_context, snapshot_read, snapshot_response,
+    source_freshness,
 )
+from tracking_targets import canonical_target_id
+from market_sessions import market_session as scheduled_market_session
 from config import (
     SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
     SOURCE_JIANXIN, SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS,
@@ -50,7 +53,7 @@ async def _lifespan(_app):
 
 
 app = FastAPI(
-    title="QDII 额度雷达",
+    title="QDII 场内外监控雷达",
     docs_url="/docs" if _docs_enabled else None,
     redoc_url="/redoc" if _docs_enabled else None,
     openapi_url="/openapi.json" if _docs_enabled else None,
@@ -59,6 +62,15 @@ app = FastAPI(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger(__name__)
 BJT = ZoneInfo("Asia/Shanghai")
+
+
+def _now():
+    return datetime.now(BJT)
+
+
+def _market_session(now=None):
+    """返回当前沪深竞价会话；证券停牌状态由 security_status 单独表达。"""
+    return scheduled_market_session(now or _now())
 
 # ---- 接口限流与进程内序列化响应缓存 ----
 # 每个 Uvicorn worker 独立维护此状态；限额也是每 worker、每 IP 的窗口上限。
@@ -167,6 +179,8 @@ def _cache_ttl(path):
         return int(os.getenv("QDII_CACHE_DETAIL_TTL", "60"))
     if path.startswith("/api/etfs/"):
         return int(os.getenv("QDII_CACHE_ETF_DETAIL_TTL", "60"))
+    if path.startswith("/api/targets/"):
+        return int(os.getenv("QDII_CACHE_TARGET_DETAIL_TTL", "60"))
     return 0
 
 
@@ -403,7 +417,13 @@ def _csp(nonce):
 
 def _load_html_templates():
     templates = {}
-    for name in ("index.html", "analytics.html", "privacy.html", "announcements.html"):
+    for name in (
+        "index.html",
+        "target.html",
+        "analytics.html",
+        "privacy.html",
+        "announcements.html",
+    ):
         with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as f:
             templates[name] = re.sub(
                 r"<script\b", '<script nonce="__CSP_NONCE__"', f.read()
@@ -439,6 +459,12 @@ def privacy_page():
 @app.get("/announcements", response_class=HTMLResponse)
 def announcements_page():
     return _html_template("announcements.html")
+
+
+@app.get("/targets/{slug}", response_class=HTMLResponse)
+def target_page(slug: str = Path(pattern=r"^[a-z0-9-]+$")):
+    """标准跟踪标的的场内外联合视图。"""
+    return _html_template("target.html")
 
 
 def _same_origin(request, origin):
@@ -775,37 +801,151 @@ def _stale_cutoff(now=None):
 
 
 _ETF_SORTS = {
-    "premium_desc": "q.premium_pct IS NULL, q.premium_pct DESC, m.code",
-    "premium_asc": "q.premium_pct IS NULL, q.premium_pct ASC, m.code",
     "amount_desc": "q.amount IS NULL, q.amount DESC, m.code",
     "change_desc": "q.change_pct IS NULL, q.change_pct DESC, m.code",
     "change_asc": "q.change_pct IS NULL, q.change_pct ASC, m.code",
     "code_asc": "m.code ASC",
 }
 
+_ETF_ITEM_COLUMNS = (
+    "m.code,m.short_name AS name,m.official_name,m.exchange,m.tracking_target,"
+    "m.tracking_target_id,t.display_name AS tracking_target_name,m.manager,"
+    "m.listing_date,m.confirmation,m.source AS metadata_source,m.source_url,"
+    "q.source,q.price,q.previous_close,q.change_pct,q.amount,q.iopv,q.iopv_origin,"
+    "q.premium_pct,q.security_status,q.raw_phase_code,q.quote_at,q.price_at,q.iopv_at,"
+    "COALESCE(q.is_stale,0) AS is_stale"
+)
 
-def _etf_item(row):
+
+def _etf_timestamps_match(price_at, iopv_at, *, max_skew_seconds=60):
+    if not price_at or not iopv_at:
+        return False
+    try:
+        price_time = datetime.fromisoformat(price_at)
+        iopv_time = datetime.fromisoformat(iopv_at)
+    except (TypeError, ValueError):
+        return False
+    return abs((price_time - iopv_time).total_seconds()) <= max_skew_seconds
+
+
+def _etf_item(row, *, market_session=None, market_now=None):
     item = dict(row)
+    current = market_now or _now()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=BJT)
+    else:
+        current = current.astimezone(BJT)
     item["source_name"] = SOURCE_DISPLAY.get(item.get("source"), item.get("source"))
     item["observed_at"] = item.get("quote_at")
     item["effective_at"] = item.get("quote_at")
     item["freshness"] = source_freshness(
         item.get("source"), item.get("quote_at"), domain="etf",
         explicitly_stale=bool(item.get("is_stale")),
+        now=current,
     )
+    if item.get("price") is None:
+        item["premium_quality"] = "missing_price"
+    elif item.get("iopv") is None:
+        item["premium_quality"] = "missing_iopv"
+    elif item["freshness"] != "fresh":
+        item["premium_quality"] = "stale"
+    elif not item.get("price_at") or not item.get("iopv_at"):
+        item["premium_quality"] = "timestamp_missing"
+    elif not _etf_timestamps_match(item.get("price_at"), item.get("iopv_at")):
+        item["premium_quality"] = "timestamp_mismatch"
+    elif item.get("premium_pct") is None:
+        item["premium_quality"] = "unavailable"
+    else:
+        item["premium_quality"] = "reliable"
     item["premium_reliable"] = (
         item.get("premium_pct") is not None
-        and item["freshness"] == "fresh"
-        and bool(item.get("price_at"))
-        and item.get("price_at") == item.get("iopv_at")
+        and item["premium_quality"] == "reliable"
+    )
+    item["premium_snapshot_match"] = _etf_timestamps_match(
+        item.get("price_at"), item.get("iopv_at")
     )
     if not item["premium_reliable"]:
         item["premium_pct"] = None
     item["premium_display"] = (
         item.get("premium_pct") if item["premium_reliable"] else "暂无可靠数据"
     )
+    premium = item.get("premium_pct")
+    if not item["premium_reliable"]:
+        item["premium_risk_level"] = "unavailable"
+    elif premium >= 10:
+        item["premium_risk_level"] = "critical"
+    elif premium >= 5:
+        item["premium_risk_level"] = "high"
+    elif premium >= 2:
+        item["premium_risk_level"] = "watch"
+    else:
+        item["premium_risk_level"] = "normal"
+    item["premium_risk_note"] = "高溢价意味着二级市场买入成本可能明显高于基金份额参考净值"
     item["iopv_note"] = "IOPV 为交易所行情中的基金份额参考净值，不是实时基金净值"
+    scheduled_session = market_session or _market_session(current)
+    try:
+        quote_time = datetime.fromisoformat(item.get("quote_at") or "")
+        if quote_time.tzinfo is None:
+            quote_time = quote_time.replace(tzinfo=BJT)
+        else:
+            quote_time = quote_time.astimezone(BJT)
+    except (TypeError, ValueError):
+        quote_time = None
+    session_confirmed = (
+        item["freshness"] == "fresh"
+        and quote_time is not None
+        and quote_time.date() == current.date()
+    )
+    item["scheduled_market_session"] = scheduled_session
+    confirmation_required = scheduled_session != "closed"
+    item["market_session_quality"] = (
+        "confirmed" if session_confirmed
+        else "unconfirmed" if confirmation_required
+        else "scheduled"
+    )
+    item["market_session"] = (
+        "unconfirmed"
+        if confirmation_required and not session_confirmed
+        else scheduled_session
+    )
+    target_id = item.get("tracking_target_id")
+    item["tracking_target_url"] = f"/targets/{target_id}" if target_id else None
     return item
+
+
+def _premium_sort_key(item, *, descending):
+    reliable_rank = 0 if item.get("premium_reliable") else 1
+    premium = item.get("premium_pct")
+    if premium is None:
+        premium_rank = 0
+    else:
+        premium_rank = -premium if descending else premium
+    return reliable_rank, premium_rank, item.get("code") or ""
+
+
+def _attach_etf_risk_announcements(conn, items):
+    codes = [item["code"] for item in items]
+    if not codes:
+        return
+    placeholders = ",".join("?" for _ in codes)
+    rows = conn.execute(
+        "SELECT code,title,announcement_date,url,category,source,fetched_at "
+        "FROM published_etf_announcements "
+        f"WHERE code IN ({placeholders}) AND category IN ('risk','suspension') "
+        "ORDER BY announcement_date DESC,source_key DESC",
+        codes,
+    ).fetchall()
+    latest_risk = {}
+    latest_status = {}
+    for row in rows:
+        announcement = dict(row)
+        if row["category"] == "risk":
+            latest_risk.setdefault(row["code"], announcement)
+        elif row["category"] == "suspension":
+            latest_status.setdefault(row["code"], announcement)
+    for item in items:
+        item["risk_announcement"] = latest_risk.get(item["code"])
+        item["status_announcement"] = latest_status.get(item["code"])
 
 
 @app.get("/api/etfs")
@@ -813,14 +953,16 @@ def _etf_item(row):
 def list_etfs(q: str = Query(default=""),
               exchange: str = Query(default="", pattern="^(|SSE|SZSE)$"),
               tracking_target: str = Query(default=""),
-              sort: str = Query(default="premium_desc"),
+              sort: str = Query(default="premium_risk_desc"),
               limit: int = Query(default=20, ge=1, le=100),
               offset: int = Query(default=0, ge=0)):
     """正式标识范围内的场内 QDII ETF 当前行情。"""
     q = q if isinstance(q, str) else ""
     exchange = exchange if isinstance(exchange, str) else ""
     tracking_target = tracking_target if isinstance(tracking_target, str) else ""
-    sort = sort if isinstance(sort, str) else "premium_desc"
+    sort = sort if isinstance(sort, str) else "premium_risk_desc"
+    market_now = _now()
+    market_session = _market_session(market_now)
     filters = ["m.active=1"]
     params = []
     if q:
@@ -833,37 +975,62 @@ def list_etfs(q: str = Query(default=""),
         filters.append("m.exchange=?")
         params.append(exchange)
     if tracking_target:
-        filters.append("m.tracking_target=?")
-        params.append(tracking_target)
+        target_id = canonical_target_id(tracking_target)
+        if target_id:
+            filters.append("m.tracking_target_id=?")
+            params.append(target_id)
+        else:
+            filters.append("m.tracking_target=?")
+            params.append(tracking_target)
     where = " AND ".join(filters)
-    columns = (
-        "m.code,m.short_name AS name,m.official_name,m.exchange,m.tracking_target,"
-        "m.manager,m.listing_date,m.confirmation,m.source AS metadata_source,"
-        "m.source_url,q.source,q.price,q.previous_close,q.change_pct,q.amount,q.iopv,"
-        "q.premium_pct,q.trade_status,q.quote_at,q.price_at,q.iopv_at,"
-        "COALESCE(q.is_stale,0) AS is_stale"
-    )
     with get_read_conn() as conn:
         total = conn.execute(
             "SELECT COUNT(*) FROM published_etf_metadata m "
             f"WHERE {where}", params,
         ).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT {columns} FROM published_etf_metadata m "
-            "LEFT JOIN published_etf_quotes q ON q.code=m.code "
-            f"WHERE {where} ORDER BY {_ETF_SORTS.get(sort, _ETF_SORTS['premium_desc'])} "
-            "LIMIT ? OFFSET ?",
-            params + [limit, offset],
-        ).fetchall()
+        if sort in {"premium_risk_desc", "premium_desc", "premium_asc"}:
+            all_rows = conn.execute(
+                f"SELECT {_ETF_ITEM_COLUMNS} FROM published_etf_metadata m "
+                "LEFT JOIN tracking_targets t ON t.id=m.tracking_target_id "
+                "LEFT JOIN published_etf_quotes q ON q.code=m.code "
+                f"WHERE {where}", params,
+            ).fetchall()
+            all_items = [
+                _etf_item(
+                    row, market_session=market_session, market_now=market_now,
+                ) for row in all_rows
+            ]
+            all_items.sort(key=lambda item: _premium_sort_key(
+                item, descending=sort != "premium_asc",
+            ))
+            items = all_items[offset:offset + limit]
+        else:
+            rows = conn.execute(
+                f"SELECT {_ETF_ITEM_COLUMNS} FROM published_etf_metadata m "
+                "LEFT JOIN tracking_targets t ON t.id=m.tracking_target_id "
+                "LEFT JOIN published_etf_quotes q ON q.code=m.code "
+                f"WHERE {where} ORDER BY {_ETF_SORTS.get(sort, _ETF_SORTS['code_asc'])} "
+                "LIMIT ? OFFSET ?",
+                params + [limit, offset],
+            ).fetchall()
+            items = [
+                _etf_item(
+                    row, market_session=market_session, market_now=market_now,
+                ) for row in rows
+            ]
+        _attach_etf_risk_announcements(conn, items)
         targets = [row[0] for row in conn.execute(
-            "SELECT DISTINCT tracking_target FROM published_etf_metadata WHERE active=1 "
-            "AND tracking_target IS NOT NULL AND tracking_target!='' ORDER BY tracking_target"
+            "SELECT DISTINCT COALESCE(t.display_name,m.tracking_target) AS target_name "
+            "FROM published_etf_metadata m "
+            "LEFT JOIN tracking_targets t ON t.id=m.tracking_target_id "
+            "WHERE m.active=1 AND m.tracking_target IS NOT NULL "
+            "AND m.tracking_target!='' ORDER BY target_name"
         ).fetchall()]
     return {
         "total_count": total,
         "limit": limit,
         "offset": offset,
-        "items": [_etf_item(row) for row in rows],
+        "items": items,
         "filters": {"exchanges": ["SSE", "SZSE"], "tracking_targets": targets},
         "disclaimer": "IOPV 仅为基金份额参考净值；本页展示客观行情，不构成买卖建议。",
     }
@@ -873,33 +1040,38 @@ def list_etfs(q: str = Query(default=""),
 @snapshot_response("etf")
 def etf_detail(code: str = Path(pattern=r"^\d{6}$")):
     """单只 ETF 资料、最近30个交易日、同标的产品和官方公告。"""
+    market_now = _now()
+    market_session = _market_session(market_now)
     with get_read_conn() as conn:
         row = conn.execute(
-            "SELECT m.code,m.short_name AS name,m.official_name,m.exchange,m.tracking_target,"
-            "m.manager,m.listing_date,m.confirmation,m.source AS metadata_source,m.source_url,"
-            "q.source,q.price,q.previous_close,q.change_pct,q.amount,q.iopv,q.premium_pct,"
-            "q.trade_status,q.quote_at,q.price_at,q.iopv_at,COALESCE(q.is_stale,0) AS is_stale "
-            "FROM published_etf_metadata m LEFT JOIN published_etf_quotes q ON q.code=m.code "
+            f"SELECT {_ETF_ITEM_COLUMNS} "
+            "FROM published_etf_metadata m "
+            "LEFT JOIN tracking_targets t ON t.id=m.tracking_target_id "
+            "LEFT JOIN published_etf_quotes q ON q.code=m.code "
             "WHERE m.code=? AND m.active=1",
             (code,),
         ).fetchone()
         if row is None:
             return JSONResponse({"error": "ETF 不存在"}, status_code=404)
-        product = _etf_item(row)
+        product = _etf_item(
+            row, market_session=market_session, market_now=market_now,
+        )
         history = [dict(item) for item in conn.execute(
             "SELECT trade_date,close_price AS price,iopv,premium_pct,amount,source,quote_at "
             "FROM published_etf_daily WHERE code=? ORDER BY trade_date DESC LIMIT 30", (code,)
         ).fetchall()]
         peers = []
-        if product.get("tracking_target"):
-            peers = [_etf_item(item) for item in conn.execute(
-                "SELECT m.code,m.short_name AS name,m.exchange,m.tracking_target,q.source,"
-                "q.price,q.change_pct,q.amount,q.iopv,q.premium_pct,q.trade_status,q.quote_at,"
-                "q.price_at,q.iopv_at,COALESCE(q.is_stale,0) AS is_stale "
+        if product.get("tracking_target_id"):
+            peers = [_etf_item(
+                item, market_session=market_session, market_now=market_now,
+            ) for item in conn.execute(
+                f"SELECT {_ETF_ITEM_COLUMNS} "
                 "FROM published_etf_metadata m "
+                "LEFT JOIN tracking_targets t ON t.id=m.tracking_target_id "
                 "LEFT JOIN published_etf_quotes q ON q.code=m.code WHERE m.active=1 "
-                "AND m.tracking_target=? AND m.code!=? ORDER BY q.amount IS NULL,q.amount DESC",
-                (product["tracking_target"], code),
+                "AND m.tracking_target_id=? AND m.code!=? "
+                "ORDER BY q.amount IS NULL,q.amount DESC",
+                (product["tracking_target_id"], code),
             ).fetchall()]
         announcements = [dict(item) for item in conn.execute(
             "SELECT title,announcement_date,url,category,source,fetched_at "
@@ -918,6 +1090,67 @@ def etf_detail(code: str = Path(pattern=r"^\d{6}$")):
         "peers": peers,
         "announcements": announcements,
         "disclaimer": "IOPV 仅为基金份额参考净值；折溢价仅在同一交易所行情快照内计算。",
+    }
+
+
+@app.get("/api/targets/{slug}")
+def target_detail(slug: str = Path(pattern=r"^[a-z0-9-]+$")):
+    """标准跟踪标的下的场外份额与场内 ETF 联合视图。"""
+    market_now = _now()
+    market_session = _market_session(market_now)
+    with snapshot_read("qdii") as (conn, _):
+        target_row = conn.execute(
+            "SELECT id,slug,display_name,aliases_json FROM tracking_targets WHERE slug=?",
+            (slug,),
+        ).fetchone()
+        if target_row is None:
+            return JSONResponse({"error": "跟踪标的不存在"}, status_code=404)
+        target = dict(target_row)
+        target["aliases"] = json.loads(target.pop("aliases_json"))
+
+        otc_rows = [dict(row) for row in conn.execute(
+            "SELECT f.code,f.name,f.type,f.share_class,f.manager,"
+            "q.subscribe_status,q.daily_limit_yuan,q.daily_limit_raw,"
+            "q.purchase_status,q.sale_status,q.limit_state,q.observed_at,q.quality,"
+            "COALESCE(q.is_anomaly,0) AS is_anomaly "
+            "FROM published_qdii_funds f "
+            "LEFT JOIN published_quota_current q ON q.fund_code=f.code "
+            "AND q.source=? AND q.investor_type='individual' "
+            "AND q.operation='subscription' "
+            "WHERE f.tracking_target_id=? ORDER BY f.code",
+            (SOURCE_EASTMONEY, target["id"]),
+        ).fetchall()]
+        official_map = _official_rules_for_codes(
+            conn, [item["code"] for item in otc_rows],
+        )
+        for item in otc_rows:
+            item["source"] = SOURCE_EASTMONEY
+            item["source_name"] = SOURCE_DISPLAY[SOURCE_EASTMONEY]
+            item["freshness"] = source_freshness(
+                SOURCE_EASTMONEY, item.get("observed_at"), domain="qdii",
+            )
+            rules = official_map.get(item["code"], [])
+            item["official_rules"] = rules
+            item["official_direct_rule"] = _latest_official_direct_rule(rules)
+
+        etfs = [_etf_item(
+            row, market_session=market_session, market_now=market_now,
+        ) for row in conn.execute(
+            f"SELECT {_ETF_ITEM_COLUMNS} FROM published_etf_metadata m "
+            "LEFT JOIN tracking_targets t ON t.id=m.tracking_target_id "
+            "LEFT JOIN published_etf_quotes q ON q.code=m.code "
+            "WHERE m.active=1 AND m.tracking_target_id=?",
+            (target["id"],),
+        ).fetchall()]
+        etfs.sort(key=lambda item: _premium_sort_key(item, descending=True))
+        _attach_etf_risk_announcements(conn, etfs)
+        context = snapshot_context(conn)
+    return {
+        "target": target,
+        "otc_funds": otc_rows,
+        "etfs": etfs,
+        "disclaimer": "场外申购规则与场内二级市场交易是不同渠道；本页不构成投资建议。",
+        **context,
     }
 
 

@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import FUNDCODE_URL  # noqa: E402
 from db import get_conn  # noqa: E402
 from collectors.http_utils import http_get  # noqa: E402
+from tracking_targets import infer_target_from_fund_name  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -77,8 +78,10 @@ def upsert_funds(arr):
         currency = parse_currency(name)
         share_class = parse_share_class(name) if is_qdii else "-"
         trade_mode = parse_trade_mode(name)
+        tracking_target_id = infer_target_from_fund_name(name) if is_qdii else None
         rows.append((code, name, ftype, pinyin, pinyin_full,
-                     is_qdii, currency, share_class, trade_mode, now, now))
+                     is_qdii, currency, share_class, trade_mode,
+                     tracking_target_id, now, now))
     # 防止源站返回截断数据时把绝大多数基金误标为下架。
     if len(rows) < 10_000:
         raise RuntimeError(f"基金清单数量异常: 仅 {len(rows)} 条")
@@ -86,13 +89,14 @@ def upsert_funds(arr):
         conn.execute("UPDATE funds SET active=0")
         conn.executemany(
             "INSERT INTO funds(code,name,type,pinyin,pinyin_full,is_qdii,currency,share_class,"
-            "trade_mode,active,last_seen_at,updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,1,?,?) "
+            "trade_mode,tracking_target_id,active,last_seen_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?) "
             "ON CONFLICT(code) DO UPDATE SET "
             "name=excluded.name, type=excluded.type, pinyin=excluded.pinyin, "
             "pinyin_full=excluded.pinyin_full, is_qdii=excluded.is_qdii, "
             "currency=excluded.currency, share_class=excluded.share_class, "
-            "trade_mode=excluded.trade_mode, active=1, last_seen_at=excluded.last_seen_at, "
+            "trade_mode=excluded.trade_mode, tracking_target_id=excluded.tracking_target_id, "
+            "active=1, last_seen_at=excluded.last_seen_at, "
             "updated_at=excluded.updated_at",
             rows,
         )

@@ -28,6 +28,17 @@ def open_observation():
 
 
 class TestSnapshotPublishing(TemporaryDatabaseCase):
+    def test_combined_target_cache_uses_dataset_version(self):
+        before = snapshots.cache_token("/api/targets/nasdaq-100")
+        publish_snapshot("qdii")
+        after_qdii = snapshots.cache_token("/api/targets/nasdaq-100")
+        publish_snapshot("etf")
+        after_etf = snapshots.cache_token("/api/targets/nasdaq-100")
+
+        self.assertTrue(before.startswith("dataset-"))
+        self.assertNotEqual(before, after_qdii)
+        self.assertNotEqual(after_qdii, after_etf)
+
     def test_qdii_changes_are_invisible_until_atomic_publish(self):
         before = snapshot_context()
         self.add_fund()

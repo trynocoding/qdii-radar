@@ -29,6 +29,7 @@ from config import (  # noqa: E402
 )
 from quota_store import finish_run, start_run  # noqa: E402
 from snapshots import publish_snapshot  # noqa: E402
+from market_sessions import quote_collection_allowed  # noqa: E402
 
 log = logging.getLogger(__name__)
 BJT = timezone(timedelta(hours=8))  # 北京时间
@@ -51,13 +52,8 @@ def is_trade_time():
 
 
 def is_etf_trade_time(now=None):
-    """沪深连续竞价时段；午休、集合竞价和收盘后不采集。"""
-    current = (now or datetime.now(BJT)).time()
-    return ((current.hour, current.minute) >= (9, 30)
-            and (current.hour, current.minute) <= (11, 30)) or (
-        (current.hour, current.minute) >= (13, 0)
-        and (current.hour, current.minute) <= (15, 0)
-    )
+    """沪深常规行情采集窗口，包含最终快照分钟。"""
+    return quote_collection_allowed(now or datetime.now(BJT))
 
 
 def _etf_count():

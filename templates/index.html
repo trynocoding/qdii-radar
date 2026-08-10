@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="查询场外人民币 QDII 基金的申购状态、渠道在售状态、明确单日限额、来源差异和历史变化。">
+<meta name="description" content="在同一视图查询 QDII 场外申购额度、场内 ETF 溢价风险、行情状态与数据可信度。">
 <link rel="canonical" href="https://sky.trynocoding.top/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="QDII 额度雷达">
-<meta property="og:description" content="查询 QDII 基金能否申购、渠道状态与明确单日限额。">
+<meta property="og:title" content="QDII 场内外监控雷达">
+<meta property="og:description" content="查询 QDII 场外申购额度与场内 ETF 溢价风险。">
 <meta property="og:url" content="https://sky.trynocoding.top/">
 <meta name="twitter:card" content="summary">
-<title>QDII 额度雷达</title>
+<title>QDII 场内外监控雷达</title>
 <!-- 防止主题闪烁：在 CSS 之前应用本地存储的主题 -->
 <script>
   (function(){ try{ var t=localStorage.getItem('qdii-theme'); if(!t){ t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'; } document.documentElement.setAttribute('data-theme',t); }catch(e){} })();
@@ -224,6 +224,13 @@
   .tag-open{background:var(--green-bg);color:var(--green);border-color:var(--green-bd);}
   .tag-limit{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-bd);}
   .tag-pause{background:var(--red-bg);color:var(--red);border-color:var(--red-bd);}
+  .premium-risk-critical{color:var(--red);background:var(--red-bg);font-weight:800;}
+  .premium-risk-high{color:var(--red);font-weight:700;}
+  .premium-risk-watch{color:var(--amber);font-weight:700;}
+  .premium-risk-unavailable{color:var(--text-faint);}
+  .premium-note{display:block;margin-top:4px;font-size:11px;font-weight:400;line-height:1.35;}
+  .risk-announcement{display:inline-block;margin-top:4px;font-size:11px;color:var(--red);}
+  .target-link{font-weight:600;}
   .tag-nodata{background:var(--surface-2);color:var(--text-faint);border-color:var(--border);}
   .data-state-ok{color:var(--text-faint);font-size:12px;white-space:nowrap;}
   .cls{display:inline-block;min-width:20px;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:700;text-align:center;border:1px solid transparent;}
@@ -328,8 +335,8 @@
 
 <header class="topbar">
   <div class="brand">
-    <h1>QDII 额度雷达</h1>
-    <span class="brand-sub">场外个人申购额度</span>
+    <h1>QDII 场内外监控雷达</h1>
+    <span class="brand-sub">场外额度 · 场内溢价风险</span>
   </div>
   <div class="topbar-actions">
     <span class="last-update" id="last-update">加载中…</span>
@@ -358,8 +365,8 @@
     <button type="button" class="quick-filter" data-quick="sp500" aria-pressed="false">标普500</button>
   </div>
   <div class="toolbar">
-    <input type="text" id="q" placeholder="搜索代码 / 名称 / 拼音">
-    <select id="share_class">
+    <input type="text" id="q" aria-label="基金代码、名称或拼音" placeholder="搜索代码 / 名称 / 拼音">
+    <select id="share_class" aria-label="份额类别">
       <option value="">全部份额</option>
     </select>
     <select id="purchase_status" aria-label="申购状态">
@@ -389,7 +396,7 @@
       <option value="partial">信息不完整</option>
       <option value="no_data">暂无数据</option>
     </select>
-    <select id="sort">
+    <select id="sort" aria-label="场外基金排序">
       <option value="buyable">可申购优先</option>
       <option value="limit_desc">明确额度 高→低</option>
       <option value="limit_asc">有限额度 低→高</option>
@@ -433,22 +440,22 @@
 </section>
 
 <section id="view-etf" class="view-section" role="tabpanel" hidden>
-  <div class="notice" role="note">IOPV 是交易所行情中的基金份额参考净值，不是实时基金净值。折溢价只按同一交易所、同一快照的最新价与 IOPV 计算；本页不提供买卖建议。</div>
+  <div class="notice" role="note">高溢价意味着买入成本风险。IOPV 是交易所行情中的基金份额参考净值，不是实时基金净值；仅当最新价与 IOPV 时间一致、行情未过期且状态可靠时参与溢价风险排序。</div>
   <div class="panel">
     <h2>场内 QDII ETF 综合雷达 <span class="hint">官方交易所行情 · 每5分钟</span></h2>
     <div class="toolbar">
-      <input type="text" id="etf-q" placeholder="搜索代码 / 名称">
+      <input type="text" id="etf-q" aria-label="ETF 代码或名称" placeholder="搜索代码 / 名称">
       <select id="etf-exchange" aria-label="交易所"><option value="">全部交易所</option><option value="SSE">上交所</option><option value="SZSE">深交所</option></select>
       <select id="etf-target" aria-label="跟踪标的"><option value="">全部跟踪标的</option></select>
       <select id="etf-sort" aria-label="ETF 排序">
-        <option value="premium_desc">折溢价 高→低</option><option value="premium_asc">折溢价 低→高</option>
+        <option value="premium_risk_desc">溢价风险 高→低</option><option value="premium_asc">折价 / 低溢价优先</option>
         <option value="amount_desc">成交额 高→低</option><option value="change_desc">涨跌幅 高→低</option>
         <option value="change_asc">涨跌幅 低→高</option><option value="code_asc">按代码</option>
       </select>
       <button type="button" class="btn" id="etf-search-btn">搜索</button>
       <button type="button" class="btn secondary" id="etf-clear">清除筛选</button>
     </div>
-    <div class="table-wrap"><table id="etf-table"><thead><tr><th>代码</th><th>简称</th><th>交易所</th><th>跟踪标的</th><th>最新价</th><th>涨跌幅</th><th>成交额</th><th title="基金份额参考净值">IOPV</th><th>折溢价</th><th>交易状态</th><th>来源与时间</th></tr></thead><tbody id="etf-tbody"></tbody></table></div>
+    <div class="table-wrap"><table id="etf-table"><thead><tr><th>代码</th><th>简称</th><th>交易所</th><th>跟踪标的</th><th>最新价</th><th>涨跌幅</th><th>成交额</th><th title="基金份额参考净值">IOPV</th><th>折溢价风险</th><th>市场 / 证券状态</th><th>来源与时间</th></tr></thead><tbody id="etf-tbody"></tbody></table></div>
     <div class="pager" id="etf-pager" aria-label="ETF 检索分页"></div>
   </div>
 </section>
@@ -1025,10 +1032,34 @@ function fmtAmount(value){
   if(n>=10000) return `${(n/10000).toFixed(2).replace(/\.?0+$/,'')}万元`;
   return `${Math.round(n)}元`;
 }
-function etfStatus(value){
-  const labels={trading:'交易中',suspended:'停牌',closed:'休市',unknown:'未知'};
-  const cls=value==='trading'?'tag-open':(value==='suspended'?'tag-pause':'tag-nodata');
+function marketSessionTag(value){
+  const labels={continuous:'连续竞价时段',opening_auction:'开盘集合竞价',pre_open_break:'开盘等待',lunch_break:'午间休市',closing_auction:'收盘集合竞价',closed:'闭市',unconfirmed:'行情状态待确认'};
+  const cls=['continuous','opening_auction','closing_auction'].includes(value)?'tag-open':'tag-nodata';
+  return `<span class="tag ${cls}">${labels[value]||'时段待确认'}</span>`;
+}
+function securityStatusTag(value){
+  const labels={normal:'证券正常',suspended:'停牌',unknown:'状态待确认'};
+  const cls=value==='normal'?'tag-open':(value==='suspended'?'tag-pause':'tag-nodata');
   return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
+}
+function premiumRiskCell(item){
+  const level=item.premium_risk_level||'unavailable';
+  const labels={critical:'严重风险',high:'高风险',watch:'关注',normal:'正常',unavailable:'不可用'};
+  const announcement=item.risk_announcement;
+  const url=announcement&&safeEtfUrl(announcement.url);
+  const link=url?`<a class="risk-announcement" href="${esc(url)}" target="_blank" rel="noopener noreferrer">官方风险公告</a>`:'';
+  return `<span>${fmtPct(item.premium_pct)}</span><span class="premium-note">${labels[level]||labels.unavailable} · ${esc(item.premium_quality||'unavailable')}</span>${link}`;
+}
+function trackingTargetCell(item){
+  const name=item.tracking_target_name||item.tracking_target||'未知';
+  if(!item.tracking_target_url) return esc(name);
+  const raw=item.tracking_target&&item.tracking_target!==name?`<span class="premium-note">原始口径：${esc(item.tracking_target)}</span>`:'';
+  return `<a class="target-link" href="${esc(item.tracking_target_url)}">${esc(name)}</a>${raw}`;
+}
+function statusAnnouncementLink(item){
+  const announcement=item.status_announcement;
+  const url=announcement&&safeEtfUrl(announcement.url);
+  return url?`<a class="risk-announcement" href="${esc(url)}" target="_blank" rel="noopener noreferrer">官方停牌公告</a>`:'';
 }
 function safeEtfUrl(value){
   try{
@@ -1067,10 +1098,10 @@ async function loadEtfs(page=1){
     syncEtfTargets(data.filters&&data.filters.tracking_targets);
     tbody.innerHTML=(data.items||[]).map(item=>`<tr class="etf-data-row" data-etf-code="${esc(item.code)}" tabindex="0">
       <td class="code">${esc(item.code)}</td><td>${esc(item.name)}</td>
-      <td>${item.exchange==='SSE'?'上交所':'深交所'}</td><td class="type">${esc(item.tracking_target||'未知')}</td>
+      <td>${item.exchange==='SSE'?'上交所':'深交所'}</td><td class="type">${trackingTargetCell(item)}</td>
       <td class="limit-val">${fmtDecimal(item.price)}</td><td>${item.change_pct==null?'-':fmtPct(item.change_pct)}</td>
-      <td>${fmtAmount(item.amount)}</td><td title="基金份额参考净值">${fmtDecimal(item.iopv,4)}</td>
-      <td class="limit-val">${fmtPct(item.premium_pct)}</td><td>${etfStatus(item.trade_status)}</td>
+      <td>${fmtAmount(item.amount)}</td><td title="${esc(item.iopv_note||'基金份额参考净值')}">${fmtDecimal(item.iopv,4)}<span class="premium-note">${timeHtml(item.iopv_at)} · ${esc(item.iopv_origin||'来源未知')}</span></td>
+      <td class="limit-val premium-risk-${esc(item.premium_risk_level||'unavailable')}" title="${esc(item.premium_risk_note||'')}">${premiumRiskCell(item)}</td><td>${marketSessionTag(item.market_session)} ${securityStatusTag(item.security_status)}${statusAnnouncementLink(item)}</td>
       <td class="muted">${esc(item.source_name||'-')} · ${timeHtml(item.quote_at)}${item.is_stale?' · 已陈旧':''}</td></tr>`).join('')||'<tr><td colspan="11" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
     tbody.dataset.loaded='true';etfLoaded=true;
     renderPager('etf-pager',page,data.total_count,ETF_PAGE_SIZE,'etf');
@@ -1094,7 +1125,8 @@ async function showEtfDetail(code,tr){
     const peers=(data.peers||[]).map(item=>`<tr><td class="code">${esc(item.code)}</td><td>${esc(item.name)}</td><td>${item.exchange==='SSE'?'上交所':'深交所'}</td><td>${fmtDecimal(item.price)}</td><td>${fmtPct(item.premium_pct)}</td><td>${fmtAmount(item.amount)}</td></tr>`).join('');
     const category={risk:'风险提示',suspension:'停牌',subscription_suspension:'暂停申赎'};
     const anns=(data.announcements||[]).map(item=>{const url=safeEtfUrl(item.url);return `<tr><td>${esc(item.announcement_date||'-')}</td><td><span class="tag ${item.category==='suspension'?'tag-pause':'tag-limit'}">${category[item.category]||'公告'}</span></td><td>${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>`:esc(item.title)}</td></tr>`}).join('');
-    row.innerHTML=`<td colspan="11"><div class="history"><b>${esc(data.product.name)} · ${esc(data.product.tracking_target||'跟踪标的未知')}</b>
+    const targetHeading=data.product.tracking_target_url?`<a href="${esc(data.product.tracking_target_url)}">${esc(data.product.tracking_target_name||data.product.tracking_target||'跟踪标的未知')}</a>`:esc(data.product.tracking_target||'跟踪标的未知');
+    row.innerHTML=`<td colspan="11"><div class="history"><b>${esc(data.product.name)} · ${targetHeading}</b>
       <div class="muted" style="margin-top:4px">${esc(data.disclaimer)}</div>
       <div style="height:260px;margin-top:12px"><canvas id="etf-detail-chart"></canvas><div id="etf-chart-empty" class="muted" style="display:none;text-align:center;padding:60px 0">暂无日线历史</div></div>
       <h2 style="margin-top:16px">同跟踪标的 ETF</h2><div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>交易所</th><th>价格</th><th>折溢价</th><th>成交额</th></tr></thead><tbody>${peers||'<tr><td colspan="6" class="muted">暂无可确认的同标的产品</td></tr>'}</tbody></table></div>
@@ -1139,7 +1171,7 @@ document.getElementById('etf-q').addEventListener('keydown',e=>{if(e.key==='Ente
 document.getElementById('etf-search-btn').addEventListener('click',()=>loadEtfs());
 document.getElementById('etf-clear').addEventListener('click',()=>{
   document.getElementById('etf-q').value='';document.getElementById('etf-exchange').value='';
-  document.getElementById('etf-target').value='';document.getElementById('etf-sort').value='premium_desc';loadEtfs();
+  document.getElementById('etf-target').value='';document.getElementById('etf-sort').value='premium_risk_desc';loadEtfs();
 });
 ['etf-exchange','etf-target','etf-sort'].forEach(id=>document.getElementById(id).addEventListener('change',()=>loadEtfs()));
 document.getElementById('stats').addEventListener('click',e=>{

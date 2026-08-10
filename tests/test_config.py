@@ -2,12 +2,23 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from config import _env_bool, _env_float, _env_int
 
 
 class TestPerformanceConfig(unittest.TestCase):
+    def test_docker_image_copies_all_top_level_runtime_modules(self):
+        dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        for module in (
+            "market_sessions.py", "snapshots.py", "tracking_targets.py",
+        ):
+            with self.subTest(module=module):
+                self.assertIn(module, dockerfile)
+
     def test_valid_values_are_parsed(self):
         with patch.dict(
                 os.environ,

@@ -329,6 +329,9 @@ def cache_token(path):
         "/api/bootstrap", "/api/stats", "/api/dashboard", "/api/trends",
         "/api/qdii", "/api/announcements",
     }
+    if path.startswith("/api/targets/"):
+        context = snapshot_context()
+        return context["dataset_version"] or "unpublished"
     if path in qdii_paths or path.startswith(("/api/quota/", "/api/compare/")):
         domain = "qdii"
     elif path == "/api/etfs" or path.startswith("/api/etfs/"):
