@@ -334,5 +334,10 @@ class TestEtfTemplate(TemporaryDatabaseCase):
         self.assertIn("溢价风险 高→低", html)
         self.assertIn("premium-risk-critical", html)
         self.assertIn("item.risk_announcement", html)
-        self.assertIn("marketSessionTag(item.market_session)", html)
-        self.assertIn("securityStatusTag(item.security_status)", html)
+        self.assertIn("function marketSecurityTag(session, security)", html)
+        self.assertIn(
+            "marketSecurityTag(item.market_session,item.security_status)", html
+        )
+        self.assertIn('class="iopv-value"', html)
+        self.assertNotIn("marketSessionTag(item.market_session)", html)
+        self.assertNotIn("securityStatusTag(item.security_status)", html)
