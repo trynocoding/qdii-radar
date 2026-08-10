@@ -20,7 +20,8 @@ worker 的 schema 初始化通过数据库旁的 `.init.lock` 文件串行化。
 
 缓存和 IP 限流均为每 worker 独立状态。默认 `QDII_API_RATE_LIMIT=300` 表示每个
 worker、每 IP、每 60 秒 300 次，不是两个 worker 的全局总额。缓存响应提供
-ETag、`X-QDII-Cache` 和 `Age`。普通基金 API 默认使用 public 浏览器缓存；
+ETag、`X-QDII-Cache` 和 `Age`。缓存键包含 QDII 或 ETF 的当前
+`snapshot_id`，新快照发布后不会命中上一版本响应。普通基金 API 默认使用 public 浏览器缓存；
 访问统计摘要始终强制为 private，并且认证检查发生在缓存读取之前。
 
 首页通过 `/api/bootstrap` 一次取得 Stats、Dashboard、Trends 和首个列表页；原

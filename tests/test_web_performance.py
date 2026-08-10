@@ -17,6 +17,7 @@ class TestWebPerformancePaths(TemporaryDatabaseCase):
         app._hits.clear()
         app._response_cache.clear()
         self.add_fund("000001", "测试全球股票(QDII)A")
+        self.publish_qdii()
 
     def test_serialized_cache_supports_hit_etag_and_public_storage(self):
         with TestClient(app.app) as client:
@@ -100,6 +101,20 @@ class TestWebPerformancePaths(TemporaryDatabaseCase):
         self.assertEqual(first.headers["x-qdii-cache"], "MISS")
         self.assertEqual(second.headers["x-qdii-cache"], "HIT")
 
+    def test_snapshot_publish_moves_public_api_to_a_new_cache_namespace(self):
+        with TestClient(app.app) as client:
+            first = client.get("/api/stats")
+            self.add_fund("000002", "第二只测试全球股票(QDII)A")
+            self.publish_qdii()
+            second = client.get("/api/stats")
+
+        self.assertEqual(first.headers["x-qdii-cache"], "MISS")
+        self.assertEqual(second.headers["x-qdii-cache"], "MISS")
+        self.assertNotEqual(
+            first.json()["qdii_snapshot_id"], second.json()["qdii_snapshot_id"]
+        )
+        self.assertEqual(second.json()["total_qdii"], 2)
+
     def test_non_success_response_does_not_poison_single_flight(self):
         with TestClient(app.app) as client:
             first = client.get("/api/quota/999999")
@@ -135,9 +150,9 @@ class TestWebPerformancePaths(TemporaryDatabaseCase):
 
     def test_bootstrap_returns_all_homepage_sections(self):
         result = app.bootstrap()
-        self.assertEqual(
-            set(result), {"stats", "dashboard", "qdii"}
-        )
+        self.assertTrue({"stats", "dashboard", "qdii"}.issubset(result))
+        self.assertEqual(result["qdii_snapshot_id"], result["stats"]["qdii_snapshot_id"])
+        self.assertEqual(result["qdii_snapshot_id"], result["qdii"]["qdii_snapshot_id"])
         self.assertEqual(result["qdii"]["items"][0]["code"], "000001")
 
     def test_announcements_page_and_api_are_public_and_searchable(self):
@@ -148,6 +163,7 @@ class TestWebPerformancePaths(TemporaryDatabaseCase):
                 "VALUES ('test','000001','暂停大额申购公告','2026-08-06',"
                 "'http://eid.csrc.gov.cn/fund/test','2026-08-06T12:00:00')"
             )
+        self.publish_qdii()
         with TestClient(app.app) as client:
             page = client.get("/announcements")
             response = client.get("/api/announcements?q=暂停大额")
@@ -188,6 +204,8 @@ class TestWebPerformancePaths(TemporaryDatabaseCase):
         self.assertIn("idx_funds_public_scope", indexes)
         self.assertIn("analytics_visitor_day", tables)
         self.assertIn("analytics_daily", tables)
+        self.assertIn("dataset_state", tables)
+        self.assertIn("published_quota_current", tables)
 
 
 if __name__ == "__main__":

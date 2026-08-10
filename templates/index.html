@@ -128,6 +128,7 @@
   .source-run-fail{color:var(--red);}
   .source-lag{color:var(--text-faint);}
   .source-lead{color:var(--amber);}
+  .source-stale{color:var(--red);font-weight:600;}
   .lag-note{display:inline-block;margin-top:5px;padding:2px 7px;border-radius:10px;background:var(--amber-bg);color:var(--amber);font-size:10.5px;}
   .status-list{display:grid;gap:5px;margin-top:11px;}
   .status-item{display:flex;align-items:center;gap:7px;min-height:25px;padding:3px 8px;border-radius:8px;background:var(--surface-2);font-size:11.5px;}
@@ -297,6 +298,26 @@
     #list-table tbody td:nth-child(7)::before{content:"官方直销限额";}
     #list-table tbody td:nth-child(8)::before{content:"数据状态";}
     #list-table tbody td:nth-child(9)::before{content:"更新时间";}
+    #etf-table thead{display:none;}
+    #etf-table tbody tr.etf-data-row{
+      display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;
+      padding:12px;margin-bottom:10px;border:1px solid var(--border);
+      border-radius:12px;background:var(--surface-2);
+    }
+    #etf-table tbody td{display:flex;flex-direction:column;border:none;padding:1px 0;white-space:normal;}
+    #etf-table tbody td::before{font-size:10px;color:var(--text-faint);margin-bottom:2px;}
+    #etf-table tbody td:nth-child(1)::before{content:"代码";}
+    #etf-table tbody td:nth-child(2){grid-column:1/-1;}
+    #etf-table tbody td:nth-child(2)::before{content:"名称";}
+    #etf-table tbody td:nth-child(3)::before{content:"交易所";}
+    #etf-table tbody td:nth-child(4)::before{content:"跟踪标的";}
+    #etf-table tbody td:nth-child(5)::before{content:"最新价";}
+    #etf-table tbody td:nth-child(6)::before{content:"涨跌幅";}
+    #etf-table tbody td:nth-child(7)::before{content:"成交额";}
+    #etf-table tbody td:nth-child(8)::before{content:"IOPV";}
+    #etf-table tbody td:nth-child(9)::before{content:"折溢价";}
+    #etf-table tbody td:nth-child(10)::before{content:"状态";}
+    #etf-table tbody td:nth-child(11)::before{content:"来源与时间";}
     .toolbar input,.toolbar select,.toolbar button{flex:1 1 calc(50% - 5px);min-width:0;}
     .toolbar input[type=text]{flex:1 1 100%;}
     .pager{justify-content:center;}
@@ -322,6 +343,7 @@
   <button class="view-tab" type="button" role="tab" aria-selected="true" aria-controls="view-quota" data-view="quota">查额度</button>
   <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-changes" data-view="changes">最新变化</button>
   <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-cross" data-view="cross">来源差异</button>
+  <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-etf" data-view="etf">场内 ETF</button>
   <button class="view-tab" type="button" role="tab" aria-selected="false" aria-controls="view-data" data-view="data">数据说明</button>
 </nav>
 
@@ -408,6 +430,27 @@
   <tbody id="cross-tbody"></tbody></table></div>
   <div class="pager" id="cross-pager" aria-label="来源信息差异分页"></div>
 </div>
+</section>
+
+<section id="view-etf" class="view-section" role="tabpanel" hidden>
+  <div class="notice" role="note">IOPV 是交易所行情中的基金份额参考净值，不是实时基金净值。折溢价只按同一交易所、同一快照的最新价与 IOPV 计算；本页不提供买卖建议。</div>
+  <div class="panel">
+    <h2>场内 QDII ETF 综合雷达 <span class="hint">官方交易所行情 · 每5分钟</span></h2>
+    <div class="toolbar">
+      <input type="text" id="etf-q" placeholder="搜索代码 / 名称">
+      <select id="etf-exchange" aria-label="交易所"><option value="">全部交易所</option><option value="SSE">上交所</option><option value="SZSE">深交所</option></select>
+      <select id="etf-target" aria-label="跟踪标的"><option value="">全部跟踪标的</option></select>
+      <select id="etf-sort" aria-label="ETF 排序">
+        <option value="premium_desc">折溢价 高→低</option><option value="premium_asc">折溢价 低→高</option>
+        <option value="amount_desc">成交额 高→低</option><option value="change_desc">涨跌幅 高→低</option>
+        <option value="change_asc">涨跌幅 低→高</option><option value="code_asc">按代码</option>
+      </select>
+      <button type="button" class="btn" id="etf-search-btn">搜索</button>
+      <button type="button" class="btn secondary" id="etf-clear">清除筛选</button>
+    </div>
+    <div class="table-wrap"><table id="etf-table"><thead><tr><th>代码</th><th>简称</th><th>交易所</th><th>跟踪标的</th><th>最新价</th><th>涨跌幅</th><th>成交额</th><th title="基金份额参考净值">IOPV</th><th>折溢价</th><th>交易状态</th><th>来源与时间</th></tr></thead><tbody id="etf-tbody"></tbody></table></div>
+    <div class="pager" id="etf-pager" aria-label="ETF 检索分页"></div>
+  </div>
 </section>
 
 <section id="view-data" class="view-section" role="tabpanel" hidden>
@@ -502,12 +545,20 @@ function fmtOfficialDirect(i){
   if(rule.subscribe_status==='暂停申购') amount='暂停申购';
   else if(rule.limit_state==='known_amount'&&rule.daily_limit_yuan!=null) amount=fmtYuan(rule.daily_limit_yuan);
   const effective=rule.effective_at?`自 ${fmtDay(rule.effective_at)} 生效`:(rule.observed_at?`获取于 ${fmtTime(rule.observed_at)}`:'');
-  return `<span class="official-direct" title="${esc(effective)}"><strong>${esc(amount)}</strong></span>`;
+  const stale=rule.freshness==='stale'?'<span class="tag tag-pause">已过期</span>':'';
+  return `<span class="official-direct" title="${esc(effective)}"><strong>${esc(amount)}</strong>${stale}</span>`;
 }
 function fmtTime(t){ return t? t.replace('T',' ').slice(5,16) : '-'; }
 function fullTime(t){ return t? t.replace('T',' ')+' CST' : '暂无时间'; }
 function timeHtml(t){ return t? `<time datetime="${esc(t)}" title="${esc(fullTime(t))}">${fmtTime(t)}</time>` : '-'; }
 function fmtDay(t){ return t? t.replace('T',' ').slice(5,10) : '-'; }
+function fmtDuration(minutes){
+  const value=Math.max(0,Math.round(minutes));
+  if(value<60)return `${value} 分钟`;
+  if(value<1440)return `${Math.floor(value/60)} 小时 ${value%60} 分钟`;
+  const days=Math.floor(value/1440),hours=Math.floor((value%1440)/60);
+  return `${days} 天${hours?` ${hours} 小时`:''}`;
+}
 const CHANGE_CLASS = {'停售':'tag-pause','恢复销售':'tag-open','暂停':'tag-pause','恢复':'tag-open','限额调整':'tag-limit','状态切换':'tag-nodata','变化':'tag-nodata'};
 function changeTag(ct){
   if(!ct) return '';
@@ -581,7 +632,7 @@ async function showDetail(code, tr){
     const evidence=url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看公告</a>`:'-';
     return `<tr><td class="src-gf">${esc(src)}（${esc(officialScopeLabel(rule.channel_scope))}）</td>
       <td>${statusTag(rule.subscribe_status,'official')}</td><td class="limit-val">${fmtLimit(rule)}</td>
-      <td class="muted">${rule.effective_at?`自 ${esc(rule.effective_at)}`:timeHtml(rule.observed_at)}</td><td>${evidence}</td></tr>`;
+      <td class="muted">${rule.effective_at?`自 ${esc(rule.effective_at)}`:timeHtml(rule.observed_at)}${rule.freshness==='stale'?' · <span class="source-stale">已过期</span>':''}</td><td>${evidence}</td></tr>`;
   }).join('');
   const srcName = (s)=> SOURCE_NAME[s] || s || '';
   const hist = (r.history||[]).map(h =>
@@ -743,13 +794,15 @@ async function loadStats(prefetched=null){
       if(run && run.no_data) runs.push(`<span>无数据 ${run.no_data}</span>`);
       let diffTxt = '';
       if(baseMs!=null && s.latest){
-        const dm = Math.round((new Date(s.latest).getTime() - baseMs)/60000);
-        if(dm>0) diffTxt = `<span class="source-lead">比主源新 ${dm} 分钟</span>`;
-        else if(dm<0) diffTxt = `<span class="source-lag">比主源旧 ${-dm} 分钟</span>`;
+        const sourceTime=s.observed_at||s.latest;
+        const dm = Math.round((new Date(sourceTime).getTime() - baseMs)/60000);
+        if(dm>0) diffTxt = `<span class="source-lead">比主源新 ${fmtDuration(dm)}</span>`;
+        else if(dm<0) diffTxt = `<span class="source-lag">比主源旧 ${fmtDuration(-dm)}</span>`;
       }
+      const stale=s.freshness==='stale'?'<span class="source-stale">已过期</span>':'';
       return `<div class="source-item">
         <div class="source-head"><span title="${esc(s.display_name)}">${esc(s.display_name)}</span><b title="可信覆盖数">覆盖 ${s.count}</b></div>
-        <div class="source-meta"><span>${fmtTime(s.latest)}</span>${runs.join('')}${diffTxt}</div>
+        <div class="source-meta"><span>${fmtTime(s.observed_at||s.latest)}</span>${stale}${runs.join('')}${diffTxt}</div>
       </div>`;
     }).join('');
     // 主源(代销)若滞后于其他源,提示用户主列表数据非最新
@@ -828,7 +881,9 @@ function renderDashboardSection(key){
       const evidence=safeEvidenceUrl(i.official_evidence_url||'');
       const evidenceLink=evidence?` <a href="${esc(evidence)}" target="_blank" rel="noopener noreferrer">公告</a>`:'';
       const effective=i.official_effective_at?`<span class="muted"> · 自 ${esc(i.official_effective_at)}</span>`:'';
-      const officialCell = i.official_status ? `${statusTag(i.official_status, 'official')} <span class="limit-val ${cls}" title="${gfTitle}">${officialTxt||'-'}</span>${effective}${evidenceLink}` : '<span class="muted">-</span>';
+      const observed=i.official_observed_at?`<span class="muted"> · 获取于 ${fmtTime(i.official_observed_at)}</span>`:'';
+      const stale=i.official_freshness==='stale'?'<span class="tag tag-pause">已过期</span>':'';
+      const officialCell = i.official_status ? `${statusTag(i.official_status, 'official')} <span class="limit-val ${cls}" title="${gfTitle}">${officialTxt||'-'}</span>${effective}${observed}${stale}${evidenceLink}` : '<span class="muted">-</span>';
       const noteCell = cls ? `<span class="${cls}">${note}</span>` : `<span class="muted">${note}</span>`;
       return `<tr class="data-row" ${rowA11y(i)}><td class="code">${i.code}</td><td>${esc(i.name)}${detailButton(i)}</td>
         <td>${clsTag(i.share_class)}</td><td>${emCell}</td><td>${officialCell}</td><td>${noteCell}</td></tr>`;
@@ -950,6 +1005,116 @@ async function search(page=1, prefetched=null){
   }
 }
 
+const ETF_PAGE_SIZE = 20;
+let etfLoaded = false;
+let etfRequestId = 0;
+let etfDetailRequestId = 0;
+let etfChart = null;
+
+function fmtDecimal(value, digits=3){
+  return value==null ? '-' : Number(value).toFixed(digits).replace(/\.?0+$/,'');
+}
+function fmtPct(value){
+  if(value==null) return '暂无可靠数据';
+  return `${Number(value)>0?'+':''}${Number(value).toFixed(2)}%`;
+}
+function fmtAmount(value){
+  if(value==null) return '-';
+  const n=Number(value);
+  if(n>=100000000) return `${(n/100000000).toFixed(2).replace(/\.?0+$/,'')}亿元`;
+  if(n>=10000) return `${(n/10000).toFixed(2).replace(/\.?0+$/,'')}万元`;
+  return `${Math.round(n)}元`;
+}
+function etfStatus(value){
+  const labels={trading:'交易中',suspended:'停牌',closed:'休市',unknown:'未知'};
+  const cls=value==='trading'?'tag-open':(value==='suspended'?'tag-pause':'tag-nodata');
+  return `<span class="tag ${cls}">${labels[value]||labels.unknown}</span>`;
+}
+function safeEtfUrl(value){
+  try{
+    const u=new URL(value);
+    const ok=u.protocol==='https:'&&(u.hostname.endsWith('.sse.com.cn')||u.hostname==='www.sse.com.cn'||u.hostname.endsWith('.szse.cn')||u.hostname==='www.szse.cn');
+    return ok?u.href:'';
+  }catch(e){return'';}
+}
+function syncEtfTargets(values){
+  const select=document.getElementById('etf-target');
+  const current=select.value;
+  select.replaceChildren(new Option('全部跟踪标的',''));
+  (values||[]).forEach(value=>select.add(new Option(value,value)));
+  if([...select.options].some(option=>option.value===current)) select.value=current;
+}
+async function loadEtfs(page=1){
+  const requestId=++etfRequestId;
+  const tbody=document.getElementById('etf-tbody');
+  const table=document.getElementById('etf-table');
+  const hadRows=tbody.dataset.loaded==='true';
+  table.setAttribute('aria-busy','true');
+  if(!hadRows) tbody.innerHTML='<tr><td colspan="11" class="muted" style="text-align:center;padding:18px">加载中…</td></tr>';
+  const params=new URLSearchParams({
+    q:document.getElementById('etf-q').value.trim(),
+    exchange:document.getElementById('etf-exchange').value,
+    tracking_target:document.getElementById('etf-target').value,
+    sort:document.getElementById('etf-sort').value,
+    limit:String(ETF_PAGE_SIZE),offset:String((page-1)*ETF_PAGE_SIZE)
+  });
+  try{
+    const response=await fetch('/api/etfs?'+params.toString());
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data=await response.json();
+    if(requestId!==etfRequestId) return;
+    table.setAttribute('aria-busy','false');
+    syncEtfTargets(data.filters&&data.filters.tracking_targets);
+    tbody.innerHTML=(data.items||[]).map(item=>`<tr class="etf-data-row" data-etf-code="${esc(item.code)}" tabindex="0">
+      <td class="code">${esc(item.code)}</td><td>${esc(item.name)}</td>
+      <td>${item.exchange==='SSE'?'上交所':'深交所'}</td><td class="type">${esc(item.tracking_target||'未知')}</td>
+      <td class="limit-val">${fmtDecimal(item.price)}</td><td>${item.change_pct==null?'-':fmtPct(item.change_pct)}</td>
+      <td>${fmtAmount(item.amount)}</td><td title="基金份额参考净值">${fmtDecimal(item.iopv,4)}</td>
+      <td class="limit-val">${fmtPct(item.premium_pct)}</td><td>${etfStatus(item.trade_status)}</td>
+      <td class="muted">${esc(item.source_name||'-')} · ${timeHtml(item.quote_at)}${item.is_stale?' · 已陈旧':''}</td></tr>`).join('')||'<tr><td colspan="11" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+    tbody.dataset.loaded='true';etfLoaded=true;
+    renderPager('etf-pager',page,data.total_count,ETF_PAGE_SIZE,'etf');
+  }catch(e){
+    if(requestId!==etfRequestId) return;
+    table.setAttribute('aria-busy','false');
+    if(!hadRows){tbody.innerHTML='<tr><td colspan="11" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';document.getElementById('etf-pager').innerHTML='';}
+  }
+}
+async function showEtfDetail(code,tr){
+  const old=document.querySelector('.etf-detail-row');
+  if(old){const same=old.dataset.code===code;old.remove();if(same)return;}
+  const requestId=++etfDetailRequestId;
+  const row=document.createElement('tr');row.className='history-row etf-detail-row';row.dataset.code=code;
+  row.innerHTML='<td colspan="11" class="muted">加载详情…</td>';tr.after(row);
+  try{
+    const response=await fetch('/api/etfs/'+encodeURIComponent(code));
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data=await response.json();
+    if(requestId!==etfDetailRequestId||!row.isConnected)return;
+    const peers=(data.peers||[]).map(item=>`<tr><td class="code">${esc(item.code)}</td><td>${esc(item.name)}</td><td>${item.exchange==='SSE'?'上交所':'深交所'}</td><td>${fmtDecimal(item.price)}</td><td>${fmtPct(item.premium_pct)}</td><td>${fmtAmount(item.amount)}</td></tr>`).join('');
+    const category={risk:'风险提示',suspension:'停牌',subscription_suspension:'暂停申赎'};
+    const anns=(data.announcements||[]).map(item=>{const url=safeEtfUrl(item.url);return `<tr><td>${esc(item.announcement_date||'-')}</td><td><span class="tag ${item.category==='suspension'?'tag-pause':'tag-limit'}">${category[item.category]||'公告'}</span></td><td>${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>`:esc(item.title)}</td></tr>`}).join('');
+    row.innerHTML=`<td colspan="11"><div class="history"><b>${esc(data.product.name)} · ${esc(data.product.tracking_target||'跟踪标的未知')}</b>
+      <div class="muted" style="margin-top:4px">${esc(data.disclaimer)}</div>
+      <div style="height:260px;margin-top:12px"><canvas id="etf-detail-chart"></canvas><div id="etf-chart-empty" class="muted" style="display:none;text-align:center;padding:60px 0">暂无日线历史</div></div>
+      <h2 style="margin-top:16px">同跟踪标的 ETF</h2><div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>交易所</th><th>价格</th><th>折溢价</th><th>成交额</th></tr></thead><tbody>${peers||'<tr><td colspan="6" class="muted">暂无可确认的同标的产品</td></tr>'}</tbody></table></div>
+      <h2 style="margin-top:16px">官方公告</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>类型</th><th>标题</th></tr></thead><tbody>${anns||'<tr><td colspan="3" class="muted">暂无风险或停牌公告</td></tr>'}</tbody></table></div></div></td>`;
+    renderEtfChart(data.history||[]);
+  }catch(e){if(row.isConnected)row.innerHTML='<td colspan="11" class="muted" style="color:var(--red)">详情加载失败，已保留列表结果</td>';}
+}
+function renderEtfChart(history){
+  if(etfChart){etfChart.destroy();etfChart=null;}
+  const canvas=document.getElementById('etf-detail-chart');
+  const empty=document.getElementById('etf-chart-empty');
+  if(!canvas||!history.length){if(canvas)canvas.style.display='none';if(empty)empty.style.display='block';return;}
+  const C=chartColors();
+  etfChart=new Chart(canvas,{type:'line',data:{labels:history.map(x=>x.trade_date),datasets:[
+    {label:'收盘价',data:history.map(x=>x.price),borderColor:C.em,spanGaps:true,yAxisID:'price'},
+    {label:'IOPV',data:history.map(x=>x.iopv),borderColor:C.gf,spanGaps:true,yAxisID:'price'},
+    {label:'折溢价 %',data:history.map(x=>x.premium_pct),borderColor:C.palette[2],spanGaps:true,yAxisID:'premium'}
+  ]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{x:{ticks:{color:C.text}},price:{position:'left',ticks:{color:C.text}},premium:{position:'right',grid:{drawOnChartArea:false},ticks:{color:C.text,callback:v=>v+'%'}}},plugins:{legend:{labels:{color:C.text}}}}});
+}
+
 document.getElementById('q').addEventListener('input', ()=>{
   if(activeQuickFilter !== null){ activeQuickFilter = null; syncQuickFilters(); }
 });
@@ -967,8 +1132,16 @@ document.querySelectorAll('.view-tab').forEach(tab=>{
   tab.addEventListener('click',()=>{
     document.querySelectorAll('.view-tab').forEach(item=>item.setAttribute('aria-selected',item===tab?'true':'false'));
     document.querySelectorAll('.view-section').forEach(section=>{ section.hidden=section.id!==`view-${tab.dataset.view}`; });
+    if(tab.dataset.view==='etf'&&!etfLoaded) loadEtfs();
   });
 });
+document.getElementById('etf-q').addEventListener('keydown',e=>{if(e.key==='Enter')loadEtfs();});
+document.getElementById('etf-search-btn').addEventListener('click',()=>loadEtfs());
+document.getElementById('etf-clear').addEventListener('click',()=>{
+  document.getElementById('etf-q').value='';document.getElementById('etf-exchange').value='';
+  document.getElementById('etf-target').value='';document.getElementById('etf-sort').value='premium_desc';loadEtfs();
+});
+['etf-exchange','etf-target','etf-sort'].forEach(id=>document.getElementById(id).addEventListener('change',()=>loadEtfs()));
 document.getElementById('stats').addEventListener('click',e=>{
   const purchase=e.target.closest&&e.target.closest('[data-filter-purchase]');
   const share=e.target.closest&&e.target.closest('[data-filter-share]');
@@ -988,6 +1161,7 @@ document.addEventListener('click', e=>{
   const target = button.dataset.pageTarget;
   if(!Number.isInteger(page) || page<1) return;
   if(target==='search') search(page);
+  else if(target==='etf') loadEtfs(page);
   else if(Object.hasOwn(dashboardPages,target)){
     dashboardPages[target] = page;
     renderDashboardSection(target);
@@ -997,6 +1171,8 @@ document.addEventListener('click', e=>{
 document.addEventListener('click', e=>{
   const tr = e.target.closest && e.target.closest('tr.data-row');
   if(tr && tr.dataset.code){ showDetail(tr.dataset.code, tr); }
+  const etfTr=e.target.closest&&e.target.closest('tr.etf-data-row');
+  if(etfTr&&etfTr.dataset.etfCode){showEtfDetail(etfTr.dataset.etfCode,etfTr);}
 });
 /* 回到顶部 */
 const backTop = document.getElementById('back-top');

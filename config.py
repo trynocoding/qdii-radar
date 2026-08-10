@@ -97,6 +97,17 @@ CSRC_EID_BASE_URL = "http://eid.csrc.gov.cn"
 CSRC_EID_INTERVAL = 0.5
 SOURCE_CSRC_EID = "csrc_eid"
 
+# ---- 沪深交易所公开 ETF 数据 ----
+SOURCE_SSE = "sse"
+SOURCE_SZSE = "szse"
+SSE_ETF_LIST_URL = "https://query.sse.com.cn/commonSoaQuery.do"
+SSE_ETF_QUOTE_URL = "https://yunhq.sse.com.cn:32042/v1/sh1/list/exchange/etf"
+SSE_ETF_ANNOUNCEMENT_URL = "https://query.sse.com.cn/commonQuery.do"
+SZSE_REPORT_URL = "https://www.szse.cn/api/report/ShowReport/data"
+SZSE_ETF_QUOTE_URL = "https://www.szse.cn/api/market/ssjjhq/getTimeData"
+SZSE_ETF_ANNOUNCEMENT_URL = "https://www.szse.cn/api/disc/announcement/annList"
+SZSE_ETF_PCF_URL = "https://reportdocs.static.szse.cn/files/text/etf/ETF{code}{date}.txt"
+
 # ---- 来源展示名(业务语义) ----
 # eastmoney 域名实为东方财富旗下"天天基金"代销渠道数据,故对外展示为"天天基金(代销)";
 # 官网源为基金管理人直销渠道。二者是不同业务事实,非互验关系。
@@ -117,6 +128,8 @@ SOURCE_DISPLAY = {
     SOURCE_HUATAI: "华泰柏瑞基金官方公告",
     SOURCE_TIANHONG: "天弘基金官方公告",
     SOURCE_GUOTAI: "国泰基金官方公告",
+    SOURCE_SSE: "上海证券交易所",
+    SOURCE_SZSE: "深圳证券交易所",
 }
 
 # 基金管理人(公司简称, 来自 jbgk 页"基金管理人"字段) -> 基金公司官网数据源

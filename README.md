@@ -35,11 +35,13 @@ QDII_DOCS=1 .venv/bin/python app.py
 
 | 命令 | 作用 |
 |---|---|
+| `python scheduler.py fundlist` | 更新基金清单与产品活跃状态 |
 | `python scheduler.py quota` | 天天基金代销额度 |
 | `python scheduler.py gfquota` | 广发官网公开个人限额 |
 | `python scheduler.py boseraquota` | 博时官网公开限额 |
 | `python scheduler.py efundsquota` | 易方达网上直销额度 |
 | `python scheduler.py announcements --limit 20` | 官方公告元数据 |
+| `python scheduler.py officialrules` | 解析已支持公告正文为份额级规则 |
 | `python scheduler.py maintenance` | 清理过期变化历史与运行日志 |
 | `python scheduler.py serve` | 启动定时调度器 |
 
@@ -50,12 +52,16 @@ QDII_DOCS=1 .venv/bin/python app.py
 - `quota_snapshots` 仅在状态或额度变化时追加，避免小时级重复数据；默认保留两年。
 - `collect_log` 先写 `running` 批次，再记录成功、无数据和失败数，便于发现中断或解析退化。
 - `official_announcements` 是独立证据层，不覆盖渠道实时观测。
+- `official_quota_rules` 保存从公告正文提取的份额级规则(目标代码、渠道范围、业务口径与生效日期)，独立于代销观测；同一份额的多份规则查询时按生效日期取最新。
+- `published_*` 表是查询端只读快照：QDII 与 ETF 分域原子发布，失败批次不会覆盖上一版；`dataset_state` 保存 `qdii_snapshot_id`、`etf_snapshot_id` 和组合 `dataset_version`。
+- QDII bootstrap、统计、列表和详情共享同一个 QDII 读事务；API 同时返回域快照时间及各来源的 `observed_at`、`effective_at`、`freshness`。`/api/version` 可低成本检查产品组合版本。
+- `analytics_visitor_day`/`analytics_daily`/`analytics_dimension_daily` 是默认关闭的第一方访问统计，不保存原始 IP、完整 UA 或 referrer，详见 [docs/visitor-analytics.md](docs/visitor-analytics.md)。
 - 项目处于开发阶段，schema 变化后直接重建 `data/` 中的 SQLite 数据库；不维护旧库字段迁移或历史状态回填。
 
 首页以“查额度”为默认任务，并将最新变化、来源差异和数据运行说明拆为独立视图；
-`/announcements` 提供可检索的官方公告证据索引，`/analytics` 仍仅供认证后的管理端使用。
+`/announcements` 提供可检索的官方公告证据索引，`/analytics` 仍仅供认证后的管理端使用，`/privacy` 说明隐私与采集边界。
 
-采集器位于 `collectors/`，FastAPI 查询层在 `app.py`，APScheduler 调度在 `scheduler.py`，单页界面在 `templates/index.html`。SQLite 使用 WAL，适合单机的一写多读；不要让多个调度器同时写同一个数据库。
+采集器位于 `collectors/`，快照发布接口在 `snapshots.py`，FastAPI 查询层在 `app.py`，APScheduler 调度在 `scheduler.py`，单页界面在 `templates/index.html`。SQLite 使用 WAL，适合单机的一写多读；不要让多个调度器同时写同一个数据库。
 
 ## 测试与部署
 

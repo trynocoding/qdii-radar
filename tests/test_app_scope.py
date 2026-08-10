@@ -50,6 +50,7 @@ class TestAppScope(TemporaryDatabaseCase):
         save_observation(
             "000001", "eastmoney", observation("限大额", 5000, "5000元"),
         )
+        self.publish_qdii()
 
     def test_list_only_contains_otc_rmb_funds(self):
         result = app.list_qdii(
@@ -84,6 +85,7 @@ class TestAppScope(TemporaryDatabaseCase):
         self.add_fund("000006", "测试纳指100指数(QDII)C", share_class="C")
         self.add_fund("000007", "测试标普500指数(QDII)A")
         self.add_fund("000008", "测试标普油气指数(QDII)A")
+        self.publish_qdii()
 
         def codes(quick):
             result = app.list_qdii(
@@ -114,6 +116,7 @@ class TestAppScope(TemporaryDatabaseCase):
         save_observation(
             "000008", "eastmoney", observation("暂不销售", raw="fundIsSale=false"),
         )
+        self.publish_qdii()
 
         def codes(sort, limit_state=""):
             result = app.list_qdii(
@@ -134,6 +137,7 @@ class TestAppScope(TemporaryDatabaseCase):
 
     def test_list_pagination_keeps_total_and_stable_pages(self):
         self.add_fund("000005", "测试第五只(QDII)A")
+        self.publish_qdii()
         first = app.list_qdii(
             q="", quick="", share_class="",
             sort="code_asc", limit=1, offset=0,
@@ -158,6 +162,7 @@ class TestAppScope(TemporaryDatabaseCase):
         self.add_fund("000005", "测试F份额(QDII)F", share_class="F")
         self.add_fund("000006", "测试H份额(QDII)H", share_class="H")
         self.add_fund("000007", "测试无标识(QDII)", share_class="-")
+        self.publish_qdii()
         result = app.stats()
         self.assertEqual(result["total_qdii"], 5)
         self.assertEqual(result["sources"][0]["count"], 1)
@@ -186,6 +191,7 @@ class TestAppScope(TemporaryDatabaseCase):
                  "purchasable", "known_amount", 100000, "2026-08-01", "测试额度公告",
                  "https://example.test/a.pdf", "2026-08-01T09:00:00+08:00", 1),
             )
+        self.publish_qdii()
         sources = {row["source"]: row for row in app.stats()["sources"]}
         self.assertEqual(sources["jianxin"]["count"], 1)
         self.assertEqual(sources["jianxin"]["display_name"], "建信基金官方公告")
@@ -194,18 +200,20 @@ class TestAppScope(TemporaryDatabaseCase):
         save_observation(
             "000001", "eastmoney", observation("限大额", 5000, "5000元"),
         )
+        self.publish_qdii()
         dashboard = app.dashboard()
         trends = app.trends()
         self.assertEqual(
             dashboard["top_explicit_limits"][0]["limit_state"], "known_amount"
         )
-        self.assertEqual(trends, {"items": []})
+        self.assertEqual(trends["items"], [])
 
     def test_comparison_does_not_treat_official_limit_as_distributor_fill(self):
         save_observation(
             "000001", "guangfa",
             observation("限大额", 100, "100元", purchase="unknown", sale="unknown"),
         )
+        self.publish_qdii()
         result = app.list_qdii(
             q="000001", quick="", share_class="",
             sort="code_asc", limit=10, offset=0,
@@ -219,13 +227,35 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertNotIn("conflict", item["quality_flags"])
         self.assertNotIn("补全", item["comparison_note"])
 
+    def test_stale_official_observation_is_not_reported_as_current_conflict(self):
+        save_observation(
+            "000001", "guangfa",
+            observation("限大额", 100, "100元", purchase="unknown", sale="unknown"),
+        )
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE quota_current SET observed_at='2026-08-05T15:35:00' "
+                "WHERE fund_code='000001' AND source='guangfa'"
+            )
+        self.publish_qdii()
+        item = app.list_qdii(
+            q="000001", quick="", share_class="",
+            sort="code_asc", limit=10, offset=0,
+        )["items"][0]
+        official = item["official_rules"][0]
+        self.assertEqual(official["freshness"], "stale")
+        self.assertEqual(official["comparison_kind"], "stale_source")
+        self.assertNotIn("conflict", item["quality_flags"])
+
     def test_announcement_rule_is_returned_without_overwriting_anchor(self):
+        observed_at = datetime.now().isoformat(timespec="seconds")
         with db.get_conn() as conn:
             announcement_id = conn.execute(
                 "INSERT INTO official_announcements "
                 "(source_key,fund_code,title,announcement_date,url,fetched_at) "
                 "VALUES ('jx-test','000001','建信直销限额公告','2026-01-01',"
-                "'http://eid.csrc.gov.cn/fund/test','2026-01-01T09:00:00')"
+                "'http://eid.csrc.gov.cn/fund/test',?)",
+                (observed_at,),
             ).lastrowid
             conn.execute(
                 "INSERT INTO official_quota_rules "
@@ -236,8 +266,9 @@ class TestAppScope(TemporaryDatabaseCase):
                 (announcement_id, "000001", "建信基金", "jianxin", "direct_online",
                  "建信基金直销渠道", "purchasable", "known_amount", 100000,
                  "10万元", "2026-01-02", "2026-01-01", "建信直销限额公告",
-                 "http://eid.csrc.gov.cn/fund/test", "2026-01-01T09:00:00", 1),
+                 "http://eid.csrc.gov.cn/fund/test", observed_at, 1),
             )
+        self.publish_qdii()
         result = app.list_qdii(
             q="000001", quick="", share_class="",
             sort="code_asc", limit=10, offset=0,
@@ -299,6 +330,7 @@ class TestAppScope(TemporaryDatabaseCase):
             "000001", "guangfa",
             observation("限大额", 100, "100元", purchase="unknown", sale="unknown"),
         )
+        self.publish_qdii()
         result = app.compare_sources("000001")
         self.assertEqual(result["latest"]["eastmoney"]["subscribe_status"], "暂不销售")
         self.assertIn("渠道口径未标明", result["verdict"])
@@ -312,6 +344,7 @@ class TestAppScope(TemporaryDatabaseCase):
                 limit_state="not_applicable",
             ),
         )
+        self.publish_qdii()
         purchasable = app.list_qdii(
             q="", quick="", purchase_status="purchasable",
             sale_status="", limit_state="", share_class="", sort="code_asc",

@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 import db
+from snapshots import publish_snapshot
 
 
 class TemporaryDatabaseCase(unittest.TestCase):
@@ -40,3 +41,9 @@ class TemporaryDatabaseCase(unittest.TestCase):
                 (code, name, values["type"], values["currency"],
                  values["share_class"], values["trade_mode"], values["active"]),
             )
+
+    def publish_qdii(self):
+        return publish_snapshot("qdii")
+
+    def publish_etf(self):
+        return publish_snapshot("etf")

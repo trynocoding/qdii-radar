@@ -87,6 +87,8 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("主源：天天基金代销", TEMPLATE)
         self.assertIn("可信覆盖数", TEMPLATE)
         self.assertIn("相关官方公告", TEMPLATE)
+        self.assertIn("s.freshness==='stale'", TEMPLATE)
+        self.assertIn("fmtDuration", TEMPLATE)
 
     def test_pageview_beacon_is_single_page_event_and_has_privacy_links(self):
         self.assertIn("navigator.sendBeacon('/api/analytics/pageview'", TEMPLATE)
@@ -133,6 +135,8 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("scope==='direct'", TEMPLATE)
         self.assertIn("scope==='all_channels'", TEMPLATE)
         self.assertIn("全渠道公告同时适用于直销", TEMPLATE)
+        self.assertIn("i.official_observed_at", TEMPLATE)
+        self.assertIn("i.official_freshness==='stale'", TEMPLATE)
         self.assertIn("zhaoshang:'招商'", TEMPLATE)
         self.assertIn("morgan:'摩根'", TEMPLATE)
         self.assertIn("huaan:'华安'", TEMPLATE)

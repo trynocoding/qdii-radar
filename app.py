@@ -27,10 +27,13 @@ from starlette.concurrency import run_in_threadpool
 
 import analytics as site_analytics
 from db import get_read_conn, init_db
+from snapshots import (
+    cache_token, snapshot_context, snapshot_response, source_freshness,
+)
 from config import (
     SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
     SOURCE_JIANXIN, SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS,
-    TREND_TOP,
+    TREND_TOP, SOURCE_SSE, SOURCE_SZSE,
 )
 
 # 生产默认关闭交互式文档(/docs /redoc /openapi.json),避免接口结构向公网泄露;
@@ -156,10 +159,14 @@ def _cache_ttl(path):
         return int(os.getenv("QDII_CACHE_ANNOUNCEMENTS_TTL", "120"))
     if path == "/api/qdii":
         return int(os.getenv("QDII_CACHE_LIST_TTL", "30"))
+    if path == "/api/etfs":
+        return int(os.getenv("QDII_CACHE_ETF_LIST_TTL", "30"))
     if path == "/api/analytics/summary":
         return int(os.getenv("QDII_CACHE_ANALYTICS_TTL", "60"))
     if path.startswith("/api/quota/") or path.startswith("/api/compare/"):
         return int(os.getenv("QDII_CACHE_DETAIL_TTL", "60"))
+    if path.startswith("/api/etfs/"):
+        return int(os.getenv("QDII_CACHE_ETF_DETAIL_TTL", "60"))
     return 0
 
 
@@ -273,7 +280,13 @@ async def rate_limit_and_cache(request, call_next):
         window.append(now)
 
     ttl = _cache_ttl(request.url.path) if request.method == "GET" else 0
-    key = _cache_key(request) if ttl > 0 else None
+    version_token = (
+        await run_in_threadpool(cache_token, request.url.path) if ttl > 0 else ""
+    )
+    key = (
+        f"{version_token}|{_cache_key(request)}" if version_token
+        else _cache_key(request) if ttl > 0 else None
+    )
     leader = False
     completed = False
     if key:
@@ -345,7 +358,7 @@ _QUICK_NAME_FILTERS = {
     "sp500": ("标普500",),
 }
 
-# collect_log.task -> quota_current.source 映射(采集任务名 -> 数据源标识)
+# collect_log.task -> 发布读模型的 source 映射(采集任务名 -> 数据源标识)
 _TASK_TO_SOURCE = {
     "quota": SOURCE_EASTMONEY,
     "quota_gf": SOURCE_GUANGFA,
@@ -514,7 +527,7 @@ def _latest_join(source, alias="q"):
     """JOIN 当前可信额度；source 参数保留调用语义，值通过占位符传入。"""
     del source
     return (
-        f"LEFT JOIN quota_current {alias} "
+        f"LEFT JOIN published_quota_current {alias} "
         f"ON {alias}.fund_code=f.code AND {alias}.source=? "
         f"AND {alias}.investor_type='individual' AND {alias}.operation='subscription'"
     )
@@ -527,7 +540,7 @@ def _official_join(alias="gf"):
     一只基金只属一家公司，故当前只会匹配一个官网源。
     """
     return (
-        f"LEFT JOIN quota_current {alias} "
+        f"LEFT JOIN published_quota_current {alias} "
         f"ON {alias}.fund_code=f.code AND {alias}.source!='eastmoney' "
         f"AND {alias}.investor_type='individual' "
         f"AND {alias}.operation='subscription'"
@@ -544,7 +557,7 @@ def _official_rules_for_codes(conn, codes):
     observations = conn.execute(
         "SELECT fund_code,source,channel,investor_type,operation,subscribe_status,"
         "purchase_status,sale_status,limit_state,daily_limit_yuan,daily_limit_raw,"
-        "observed_at,quality FROM quota_current "
+        "observed_at,quality FROM published_quota_current "
         f"WHERE source!=? AND fund_code IN ({placeholders}) "
         "ORDER BY observed_at DESC",
         [SOURCE_EASTMONEY] + list(codes),
@@ -567,6 +580,9 @@ def _official_rules_for_codes(conn, codes):
             "evidence_type": "official_observation",
             "evidence_title": None,
             "evidence_url": None,
+            "freshness": source_freshness(
+                item["source"], item.get("observed_at"), domain="qdii"
+            ),
         })
         result[item["fund_code"]].append(item)
 
@@ -576,7 +592,7 @@ def _official_rules_for_codes(conn, codes):
         "operation,limit_period,aggregation,purchase_status,limit_state,"
         "daily_limit_yuan,daily_limit_raw,effective_at,announced_at,evidence_title,"
         "evidence_url,observed_at,quality,announcement_id "
-        f"FROM official_quota_rules WHERE fund_code IN ({placeholders}) "
+        f"FROM published_official_quota_rules WHERE fund_code IN ({placeholders}) "
         "AND (effective_at IS NULL OR effective_at<=?) "
         "ORDER BY fund_code,effective_at DESC,announcement_id DESC",
         list(codes) + [today],
@@ -600,6 +616,10 @@ def _official_rules_for_codes(conn, codes):
         )
         item["sale_status"] = "unknown"
         item["evidence_type"] = "announcement"
+        # effective_at 表达规则效力；freshness 只表达该来源的采集新鲜度。
+        item["freshness"] = source_freshness(
+            item["source"], item.get("observed_at"), domain="qdii"
+        )
         item.pop("announcement_id", None)
         result[item["fund_code"]].append(item)
 
@@ -634,12 +654,15 @@ def _latest_official_direct_rule(rules):
 
 
 def _comparison_note(em_status, em_limit, official_status, official_limit,
-                     official_source=None, official_channel=None):
+                     official_source=None, official_channel=None,
+                     official_freshness=None):
     """生成保守的跨来源说明，不把官网字段当作代销数据的补全或真值。"""
     if not em_status and not official_status:
         return "无数据", "neutral"
     if not em_status or not official_status:
         return "仅单一来源", "neutral"
+    if official_freshness == "stale":
+        return "官网数据已过期，待刷新", "stale_source"
 
     if em_status == "暂不销售":
         if official_channel == "all_channels":
@@ -692,8 +715,8 @@ def _comparison_note(em_status, em_limit, official_status, official_limit,
 
 def _announcement_join(alias="oa"):
     return (
-        f"LEFT JOIN official_announcements {alias} ON {alias}.fund_code=f.code "
-        f"AND {alias}.relevant=1 AND {alias}.id=(SELECT id FROM official_announcements "
+        f"LEFT JOIN published_official_announcements {alias} ON {alias}.fund_code=f.code "
+        f"AND {alias}.relevant=1 AND {alias}.id=(SELECT id FROM published_official_announcements "
         f"WHERE fund_code=f.code AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1)"
     )
 
@@ -751,7 +774,155 @@ def _stale_cutoff(now=None):
     )).isoformat(timespec="seconds")
 
 
+_ETF_SORTS = {
+    "premium_desc": "q.premium_pct IS NULL, q.premium_pct DESC, m.code",
+    "premium_asc": "q.premium_pct IS NULL, q.premium_pct ASC, m.code",
+    "amount_desc": "q.amount IS NULL, q.amount DESC, m.code",
+    "change_desc": "q.change_pct IS NULL, q.change_pct DESC, m.code",
+    "change_asc": "q.change_pct IS NULL, q.change_pct ASC, m.code",
+    "code_asc": "m.code ASC",
+}
+
+
+def _etf_item(row):
+    item = dict(row)
+    item["source_name"] = SOURCE_DISPLAY.get(item.get("source"), item.get("source"))
+    item["observed_at"] = item.get("quote_at")
+    item["effective_at"] = item.get("quote_at")
+    item["freshness"] = source_freshness(
+        item.get("source"), item.get("quote_at"), domain="etf",
+        explicitly_stale=bool(item.get("is_stale")),
+    )
+    item["premium_reliable"] = (
+        item.get("premium_pct") is not None
+        and item["freshness"] == "fresh"
+        and bool(item.get("price_at"))
+        and item.get("price_at") == item.get("iopv_at")
+    )
+    if not item["premium_reliable"]:
+        item["premium_pct"] = None
+    item["premium_display"] = (
+        item.get("premium_pct") if item["premium_reliable"] else "暂无可靠数据"
+    )
+    item["iopv_note"] = "IOPV 为交易所行情中的基金份额参考净值，不是实时基金净值"
+    return item
+
+
+@app.get("/api/etfs")
+@snapshot_response("etf")
+def list_etfs(q: str = Query(default=""),
+              exchange: str = Query(default="", pattern="^(|SSE|SZSE)$"),
+              tracking_target: str = Query(default=""),
+              sort: str = Query(default="premium_desc"),
+              limit: int = Query(default=20, ge=1, le=100),
+              offset: int = Query(default=0, ge=0)):
+    """正式标识范围内的场内 QDII ETF 当前行情。"""
+    q = q if isinstance(q, str) else ""
+    exchange = exchange if isinstance(exchange, str) else ""
+    tracking_target = tracking_target if isinstance(tracking_target, str) else ""
+    sort = sort if isinstance(sort, str) else "premium_desc"
+    filters = ["m.active=1"]
+    params = []
+    if q:
+        filters.append(
+            "(m.code LIKE ? OR m.short_name LIKE ? OR m.official_name LIKE ?)"
+        )
+        keyword = f"%{q}%"
+        params.extend([keyword, keyword, keyword])
+    if exchange in {"SSE", "SZSE"}:
+        filters.append("m.exchange=?")
+        params.append(exchange)
+    if tracking_target:
+        filters.append("m.tracking_target=?")
+        params.append(tracking_target)
+    where = " AND ".join(filters)
+    columns = (
+        "m.code,m.short_name AS name,m.official_name,m.exchange,m.tracking_target,"
+        "m.manager,m.listing_date,m.confirmation,m.source AS metadata_source,"
+        "m.source_url,q.source,q.price,q.previous_close,q.change_pct,q.amount,q.iopv,"
+        "q.premium_pct,q.trade_status,q.quote_at,q.price_at,q.iopv_at,"
+        "COALESCE(q.is_stale,0) AS is_stale"
+    )
+    with get_read_conn() as conn:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM published_etf_metadata m "
+            f"WHERE {where}", params,
+        ).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT {columns} FROM published_etf_metadata m "
+            "LEFT JOIN published_etf_quotes q ON q.code=m.code "
+            f"WHERE {where} ORDER BY {_ETF_SORTS.get(sort, _ETF_SORTS['premium_desc'])} "
+            "LIMIT ? OFFSET ?",
+            params + [limit, offset],
+        ).fetchall()
+        targets = [row[0] for row in conn.execute(
+            "SELECT DISTINCT tracking_target FROM published_etf_metadata WHERE active=1 "
+            "AND tracking_target IS NOT NULL AND tracking_target!='' ORDER BY tracking_target"
+        ).fetchall()]
+    return {
+        "total_count": total,
+        "limit": limit,
+        "offset": offset,
+        "items": [_etf_item(row) for row in rows],
+        "filters": {"exchanges": ["SSE", "SZSE"], "tracking_targets": targets},
+        "disclaimer": "IOPV 仅为基金份额参考净值；本页展示客观行情，不构成买卖建议。",
+    }
+
+
+@app.get("/api/etfs/{code}")
+@snapshot_response("etf")
+def etf_detail(code: str = Path(pattern=r"^\d{6}$")):
+    """单只 ETF 资料、最近30个交易日、同标的产品和官方公告。"""
+    with get_read_conn() as conn:
+        row = conn.execute(
+            "SELECT m.code,m.short_name AS name,m.official_name,m.exchange,m.tracking_target,"
+            "m.manager,m.listing_date,m.confirmation,m.source AS metadata_source,m.source_url,"
+            "q.source,q.price,q.previous_close,q.change_pct,q.amount,q.iopv,q.premium_pct,"
+            "q.trade_status,q.quote_at,q.price_at,q.iopv_at,COALESCE(q.is_stale,0) AS is_stale "
+            "FROM published_etf_metadata m LEFT JOIN published_etf_quotes q ON q.code=m.code "
+            "WHERE m.code=? AND m.active=1",
+            (code,),
+        ).fetchone()
+        if row is None:
+            return JSONResponse({"error": "ETF 不存在"}, status_code=404)
+        product = _etf_item(row)
+        history = [dict(item) for item in conn.execute(
+            "SELECT trade_date,close_price AS price,iopv,premium_pct,amount,source,quote_at "
+            "FROM published_etf_daily WHERE code=? ORDER BY trade_date DESC LIMIT 30", (code,)
+        ).fetchall()]
+        peers = []
+        if product.get("tracking_target"):
+            peers = [_etf_item(item) for item in conn.execute(
+                "SELECT m.code,m.short_name AS name,m.exchange,m.tracking_target,q.source,"
+                "q.price,q.change_pct,q.amount,q.iopv,q.premium_pct,q.trade_status,q.quote_at,"
+                "q.price_at,q.iopv_at,COALESCE(q.is_stale,0) AS is_stale "
+                "FROM published_etf_metadata m "
+                "LEFT JOIN published_etf_quotes q ON q.code=m.code WHERE m.active=1 "
+                "AND m.tracking_target=? AND m.code!=? ORDER BY q.amount IS NULL,q.amount DESC",
+                (product["tracking_target"], code),
+            ).fetchall()]
+        announcements = [dict(item) for item in conn.execute(
+            "SELECT title,announcement_date,url,category,source,fetched_at "
+            "FROM published_etf_announcements WHERE code=? "
+            "ORDER BY announcement_date DESC,source_key DESC LIMIT 50", (code,)
+        ).fetchall()]
+        for item in announcements:
+            item["observed_at"] = item.get("fetched_at")
+            item["effective_at"] = item.get("announcement_date")
+            item["freshness"] = source_freshness(
+                item.get("source"), item.get("fetched_at"), domain="etf"
+            )
+    return {
+        "product": product,
+        "history": list(reversed(history)),
+        "peers": peers,
+        "announcements": announcements,
+        "disclaimer": "IOPV 仅为基金份额参考净值；折溢价仅在同一交易所行情快照内计算。",
+    }
+
+
 @app.get("/api/qdii")
+@snapshot_response("qdii")
 def list_qdii(q: str = Query(default=""),
               quick: str = Query(default=""),
               purchase_status: str = Query(default=""),
@@ -832,12 +1003,12 @@ def list_qdii(q: str = Query(default=""),
         filter_params.append(sc)
 
     where_sql = " WHERE " + " AND ".join(filters)
-    base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+    base = (f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"{_official_join('gf')} "
             f"{_announcement_join('oa')}" + where_sql)
     select_params = [SOURCE_EASTMONEY] + filter_params
 
-    count_base = (f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+    count_base = (f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
                   f"{_official_join('gf')}" + where_sql)
     count_params = [SOURCE_EASTMONEY] + filter_params
 
@@ -873,6 +1044,7 @@ def list_qdii(q: str = Query(default=""),
                 row.get("subscribe_status"), row.get("daily_limit_yuan"),
                 rule.get("subscribe_status"), rule.get("daily_limit_yuan"),
                 rule.get("source"), rule.get("channel_scope"),
+                rule.get("freshness"),
             )
         row["official_direct_rule"] = _latest_official_direct_rule(
             row["official_rules"]
@@ -887,6 +1059,12 @@ def list_qdii(q: str = Query(default=""),
             primary_rule.get("daily_limit_yuan") if primary_rule else None,
             primary_rule.get("source") if primary_rule else None,
             primary_rule.get("channel_scope") if primary_rule else None,
+            primary_rule.get("freshness") if primary_rule else None,
+        )
+        row["observed_at"] = row.get("collected_at")
+        row["effective_at"] = None
+        row["freshness"] = "stale" if row.get("is_stale") else (
+            "fresh" if row.get("collected_at") else "missing"
         )
         flags = []
         if row.get("is_anomaly"):
@@ -912,11 +1090,12 @@ def list_qdii(q: str = Query(default=""),
 
 
 @app.get("/api/quota/{code}")
+@snapshot_response("qdii")
 def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金最新额度 + 历史变化(最近50条)"""
     with get_read_conn() as conn:
         fund = conn.execute(
-            f"SELECT * FROM funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
+            f"SELECT * FROM published_qdii_funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
             (code,),
         ).fetchone()
         if not fund:
@@ -924,12 +1103,13 @@ def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
         history = conn.execute(
             "SELECT subscribe_status,purchase_status,sale_status,limit_state,"
             "daily_limit_yuan,daily_limit_raw,collected_at,is_anomaly,quality "
-            "FROM quota_snapshots "
+            "FROM published_quota_snapshots "
             "WHERE fund_code=? AND source=? ORDER BY collected_at DESC LIMIT 50",
             (code, SOURCE_EASTMONEY),
         ).fetchall()
         announcement = conn.execute(
-            "SELECT title,announcement_date,url FROM official_announcements "
+            "SELECT title,announcement_date,url,source,fetched_at "
+            "FROM published_official_announcements "
             "WHERE fund_code=? AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1",
             (code,),
         ).fetchone()
@@ -941,18 +1121,44 @@ def fund_detail(code: str = Path(..., pattern=r"^\d{6}$")):
                 "title": rule.get("evidence_title"),
                 "announcement_date": rule.get("announced_at"),
                 "url": rule.get("evidence_url"),
+                "source": rule.get("source"),
+                "observed_at": rule.get("observed_at"),
+                "effective_at": rule.get("effective_at"),
             }
-    return {"fund": dict(fund), "history": [dict(r) for r in history],
+    history_items = [dict(r) for r in history]
+    for item in history_items:
+        item["source"] = SOURCE_EASTMONEY
+        item["observed_at"] = item.get("collected_at")
+        item["effective_at"] = None
+        item["freshness"] = source_freshness(
+            SOURCE_EASTMONEY, item.get("collected_at"), domain="qdii"
+        )
+    announcement_item = dict(announcement) if announcement else None
+    if announcement_item:
+        announcement_item["observed_at"] = (
+            announcement_item.get("fetched_at")
+            or announcement_item.get("observed_at")
+        )
+        announcement_item["effective_at"] = (
+            announcement_item.get("announcement_date")
+            or announcement_item.get("effective_at")
+        )
+        announcement_item["freshness"] = source_freshness(
+            announcement_item.get("source"),
+            announcement_item.get("observed_at"), domain="qdii",
+        )
+    return {"fund": dict(fund), "history": history_items,
             "official_rules": official_rules,
-            "announcement": dict(announcement) if announcement else None}
+            "announcement": announcement_item}
 
 
 @app.get("/api/compare/{code}")
+@snapshot_response("qdii")
 def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
     """单基金个人场外渠道额度对比、变化历史和官方公告证据。"""
     with get_read_conn() as conn:
         fund = conn.execute(
-            f"SELECT * FROM funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
+            f"SELECT * FROM published_qdii_funds f WHERE code=? AND f.is_qdii=1 AND {_RMB_FILTER}",
             (code,),
         ).fetchone()
         if not fund:
@@ -960,7 +1166,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         current = conn.execute(
             "SELECT source,channel,subscribe_status,daily_limit_yuan,daily_limit_raw,"
             "purchase_status,sale_status,limit_state,"
-            "observed_at AS collected_at,is_anomaly,quality FROM quota_current "
+            "observed_at AS collected_at,is_anomaly,quality FROM published_quota_current "
             "WHERE fund_code=? AND investor_type='individual' AND operation='subscription' "
             "ORDER BY observed_at DESC",
             (code,),
@@ -968,24 +1174,25 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         rows = conn.execute(
             "SELECT source,subscribe_status,purchase_status,sale_status,limit_state,"
             "daily_limit_yuan,daily_limit_raw,collected_at,is_anomaly,quality "
-            "FROM quota_snapshots "
+            "FROM published_quota_snapshots "
             "WHERE fund_code=? ORDER BY collected_at DESC LIMIT 100",
             (code,),
         ).fetchall()
         announcement = conn.execute(
-            "SELECT title,announcement_date,url FROM official_announcements "
+            "SELECT title,announcement_date,url,source,fetched_at "
+            "FROM published_official_announcements "
             "WHERE fund_code=? AND relevant=1 ORDER BY announcement_date DESC,id DESC LIMIT 1",
             (code,),
         ).fetchone()
         official_rules = _official_rules_for_codes(conn, [code]).get(code, [])
     latest = {r["source"]: dict(r) for r in current}
-    cutoff = _stale_cutoff()
     for source, snap in latest.items():
-        snap["is_stale"] = int(
-            source == SOURCE_EASTMONEY
-            and bool(snap.get("collected_at"))
-            and snap["collected_at"] < cutoff
+        snap["observed_at"] = snap.get("collected_at")
+        snap["effective_at"] = None
+        snap["freshness"] = source_freshness(
+            source, snap.get("collected_at"), domain="qdii"
         )
+        snap["is_stale"] = int(snap["freshness"] == "stale")
     # 来源差异提示：明确区分渠道状态与仅公开额度的官网字段。
     em = latest.get(SOURCE_EASTMONEY)
     gf = _latest_official_direct_rule(official_rules)
@@ -999,6 +1206,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
         gf.get("daily_limit_yuan") if gf else None,
         gf_src,
         gf.get("channel_scope") if gf else None,
+        gf.get("freshness") if gf else None,
     )
     for rule in official_rules:
         rule["comparison_note"], rule["comparison_kind"] = _comparison_note(
@@ -1006,6 +1214,7 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
             em.get("daily_limit_yuan") if em else None,
             rule.get("subscribe_status"), rule.get("daily_limit_yuan"),
             rule.get("source"), rule.get("channel_scope"),
+            rule.get("freshness"),
         )
     if not announcement and official_rules:
         rule = official_rules[0]
@@ -1014,15 +1223,40 @@ def compare_sources(code: str = Path(..., pattern=r"^\d{6}$")):
                 "title": rule.get("evidence_title"),
                 "announcement_date": rule.get("announced_at"),
                 "url": rule.get("evidence_url"),
+                "source": rule.get("source"),
+                "observed_at": rule.get("observed_at"),
+                "effective_at": rule.get("effective_at"),
             }
+    history_items = [dict(r) for r in rows]
+    for item in history_items:
+        item["observed_at"] = item.get("collected_at")
+        item["effective_at"] = None
+        item["freshness"] = source_freshness(
+            item.get("source"), item.get("collected_at"), domain="qdii"
+        )
+    announcement_item = dict(announcement) if announcement else None
+    if announcement_item:
+        announcement_item["observed_at"] = (
+            announcement_item.get("fetched_at")
+            or announcement_item.get("observed_at")
+        )
+        announcement_item["effective_at"] = (
+            announcement_item.get("announcement_date")
+            or announcement_item.get("effective_at")
+        )
+        announcement_item["freshness"] = source_freshness(
+            announcement_item.get("source"),
+            announcement_item.get("observed_at"), domain="qdii",
+        )
     return {"fund": dict(fund), "latest": latest, "verdict": verdict,
             "verdict_kind": verdict_kind,
-            "history": [dict(r) for r in rows],
+            "history": history_items,
             "official_rules": official_rules,
-            "announcement": dict(announcement) if announcement else None}
+            "announcement": announcement_item}
 
 
 @app.get("/api/announcements")
+@snapshot_response("qdii")
 def list_announcements(q: str = Query(default=""),
                        limit: int = Query(default=50, ge=1, le=100),
                        offset: int = Query(default=0, ge=0)):
@@ -1034,22 +1268,30 @@ def list_announcements(q: str = Query(default=""),
         keyword = f"%{q}%"
         params.extend((keyword, keyword, keyword))
     where_sql = " WHERE " + " AND ".join(filters)
-    base = "FROM official_announcements oa LEFT JOIN funds f ON f.code=oa.fund_code"
+    base = "FROM published_official_announcements oa LEFT JOIN published_qdii_funds f ON f.code=oa.fund_code"
     with get_read_conn() as conn:
         total = conn.execute(
             f"SELECT COUNT(*) {base}{where_sql}", params
         ).fetchone()[0]
         rows = conn.execute(
             "SELECT oa.fund_code,f.name,oa.title,oa.announcement_date,oa.url,"
-            f"oa.fetched_at {base}{where_sql} "
+            f"oa.source,oa.fetched_at {base}{where_sql} "
             "ORDER BY oa.announcement_date DESC,oa.id DESC LIMIT ? OFFSET ?",
             params + [limit, offset],
         ).fetchall()
+    items = [dict(row) for row in rows]
+    for item in items:
+        item["observed_at"] = item.get("fetched_at")
+        item["effective_at"] = item.get("announcement_date")
+        item["freshness"] = source_freshness(
+            item.get("source"), item.get("fetched_at"), domain="qdii"
+        )
     return {"total_count": total, "limit": limit, "offset": offset,
-            "items": [dict(row) for row in rows]}
+            "items": items}
 
 
 @app.get("/api/dashboard")
+@snapshot_response("qdii")
 def dashboard():
     """看板：明确额度 TOP + 近期变化 + 异常(均限人民币非后端份额)。"""
     with get_read_conn() as conn:
@@ -1060,7 +1302,7 @@ def dashboard():
             f"q.purchase_status,q.sale_status,q.limit_state,q.quality, "
             f"CASE WHEN q.observed_at IS NULL THEN 0 "
             f"WHEN q.observed_at < ? THEN 1 ELSE 0 END AS is_stale "
-            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"AND q.purchase_status='purchasable' AND q.sale_status='on_sale' "
             f"AND q.limit_state='known_amount' AND q.daily_limit_yuan>0 "
@@ -1075,12 +1317,12 @@ def dashboard():
             "prev.subscribe_status AS prev_status, prev.daily_limit_yuan AS prev_limit, "
             "cur.daily_limit_raw AS cur_limit_raw, cur.is_anomaly AS cur_anomaly, "
             "cur.collected_at "
-            "FROM funds f "
-            "JOIN quota_snapshots cur ON cur.fund_code=f.code AND cur.source=? "
-            "  AND cur.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
+            "FROM published_qdii_funds f "
+            "JOIN published_quota_snapshots cur ON cur.fund_code=f.code AND cur.source=? "
+            "  AND cur.collected_at=(SELECT MAX(collected_at) FROM published_quota_snapshots "
             "  WHERE fund_code=f.code AND source=?) "
-            "JOIN quota_snapshots prev ON prev.fund_code=f.code AND prev.source=? "
-            "  AND prev.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
+            "JOIN published_quota_snapshots prev ON prev.fund_code=f.code AND prev.source=? "
+            "  AND prev.collected_at=(SELECT MAX(collected_at) FROM published_quota_snapshots "
             "  WHERE fund_code=f.code AND source=? AND collected_at<cur.collected_at) "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             "  AND (cur.subscribe_status IS NOT prev.subscribe_status "
@@ -1092,7 +1334,7 @@ def dashboard():
         anomaly = conn.execute(
             f"SELECT f.code, f.name, f.share_class, q.subscribe_status, "
             f"q.daily_limit_yuan, q.daily_limit_raw, q.collected_at "
-            f"FROM funds f JOIN quota_snapshots q ON q.fund_code=f.code "
+            f"FROM published_qdii_funds f JOIN published_quota_snapshots q ON q.fund_code=f.code "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} AND q.is_anomaly=1 "
             "ORDER BY q.collected_at DESC LIMIT 30"
         ).fetchall()
@@ -1101,7 +1343,7 @@ def dashboard():
         cross_funds = conn.execute(
             f"SELECT f.code,f.name,f.share_class,q.subscribe_status AS em_status,"
             f"q.daily_limit_yuan AS em_limit,q.observed_at AS collected_at "
-            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             "AND q.subscribe_status IS NOT NULL ORDER BY f.code",
             (SOURCE_EASTMONEY,),
@@ -1132,12 +1374,14 @@ def dashboard():
             "official_limit": official.get("daily_limit_yuan"),
             "official_limit_raw": official.get("daily_limit_raw"),
             "official_effective_at": official.get("effective_at"),
+            "official_observed_at": official.get("observed_at"),
+            "official_freshness": official.get("freshness"),
             "official_evidence_url": official.get("evidence_url"),
         })
         d["comparison_note"], d["comparison_kind"] = _comparison_note(
             d.get("em_status"), d.get("em_limit"), d.get("official_status"),
             d.get("official_limit"), d.get("official_source"),
-            d.get("official_channel"))
+            d.get("official_channel"), d.get("official_freshness"))
         cross_check.append(d)
         if len(cross_check) >= 50:
             break
@@ -1150,6 +1394,7 @@ def dashboard():
 
 
 @app.get("/api/trends")
+@snapshot_response("qdii")
 def trends():
     """看板全局趋势：近 TREND_DAYS 天限额有变化的基金(Top TREND_TOP)的代销限额时间序列。
 
@@ -1161,9 +1406,9 @@ def trends():
         # 1) 近 TREND_DAYS 天有变化的基金 + 变化次数
         changed = conn.execute(
             "SELECT cur.fund_code AS code, COUNT(*) AS change_count "
-            "FROM quota_snapshots cur JOIN funds f ON f.code=cur.fund_code "
-            "JOIN quota_snapshots prev ON prev.fund_code=cur.fund_code AND prev.source=cur.source "
-            "  AND prev.collected_at=(SELECT MAX(collected_at) FROM quota_snapshots "
+            "FROM published_quota_snapshots cur JOIN published_qdii_funds f ON f.code=cur.fund_code "
+            "JOIN published_quota_snapshots prev ON prev.fund_code=cur.fund_code AND prev.source=cur.source "
+            "  AND prev.collected_at=(SELECT MAX(collected_at) FROM published_quota_snapshots "
             "  WHERE fund_code=cur.fund_code AND source=cur.source AND collected_at<cur.collected_at) "
             f"WHERE cur.source=? AND cur.collected_at>=? AND f.is_qdii=1 AND {_RMB_FILTER} "
             "  AND (cur.subscribe_status IS NOT prev.subscribe_status "
@@ -1179,7 +1424,7 @@ def trends():
         rows = conn.execute(
             f"SELECT s.fund_code AS code, f.name, f.share_class, "
             f"s.collected_at, s.daily_limit_yuan, s.subscribe_status, s.is_anomaly "
-            f"FROM quota_snapshots s JOIN funds f ON f.code=s.fund_code "
+            f"FROM published_quota_snapshots s JOIN published_qdii_funds f ON f.code=s.fund_code "
             f"WHERE s.source=? AND s.collected_at>=? AND f.is_qdii=1 AND {_RMB_FILTER} "
             f"AND s.fund_code IN ({placeholders}) "
             f"ORDER BY s.fund_code, s.collected_at",
@@ -1204,26 +1449,29 @@ def trends():
 
 
 @app.get("/api/stats")
+@snapshot_response("qdii")
 def stats():
     with get_read_conn() as conn:
+        version_context = snapshot_context(conn)
+        source_context = version_context["qdii_source_as_of"]
         stale_cutoff = _stale_cutoff()
         total_qdii = conn.execute(
-            f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}").fetchone()[0]
+            f"SELECT COUNT(*) FROM published_qdii_funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}").fetchone()[0]
         # 主源(代销)最近成功时间:反映主列表数据真实新鲜度,不再取全库跨源 MAX
         latest = conn.execute(
-            f"SELECT MAX(q.observed_at) FROM quota_current q JOIN funds f ON f.code=q.fund_code "
+            f"SELECT MAX(q.observed_at) FROM published_quota_current q JOIN published_qdii_funds f ON f.code=q.fund_code "
             f"WHERE q.source=? AND f.is_qdii=1 AND {_RMB_FILTER}",
             (SOURCE_EASTMONEY,)).fetchone()[0]
         # 各源覆盖数与最近成功时间(按时间降序),用于展示采集健康度
         src_rows = conn.execute(
             f"SELECT q.source, COUNT(DISTINCT q.fund_code) AS count, MAX(q.observed_at) AS latest "
-            f"FROM quota_current q JOIN funds f ON f.code=q.fund_code "
+            f"FROM published_quota_current q JOIN published_qdii_funds f ON f.code=q.fund_code "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             f"GROUP BY q.source ORDER BY latest DESC").fetchall()
         official_src_rows = conn.execute(
             f"SELECT r.source,COUNT(DISTINCT r.fund_code) AS count,"
-            f"MAX(r.observed_at) AS latest FROM official_quota_rules r "
-            f"JOIN funds f ON f.code=r.fund_code "
+            f"MAX(r.observed_at) AS latest FROM published_official_quota_rules r "
+            f"JOIN published_qdii_funds f ON f.code=r.fund_code "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY r.source"
         ).fetchall()
         # 各源最近一次采集运行记录(成功/失败数),取每个 task 的最新一条
@@ -1232,29 +1480,29 @@ def stats():
             "WHERE id = (SELECT MAX(id) FROM collect_log WHERE task = cl.task)").fetchall()
         dist = conn.execute(
             f"SELECT COALESCE(q.subscribe_status,'无数据') AS subscribe_status, COUNT(*) AS c "
-            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
             "GROUP BY COALESCE(q.subscribe_status,'无数据') ORDER BY c DESC",
             (SOURCE_EASTMONEY,),
         ).fetchall()
         purchase_dist = conn.execute(
             f"SELECT COALESCE(q.purchase_status,'unknown') AS value,COUNT(*) AS c "
-            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY value ORDER BY c DESC",
             (SOURCE_EASTMONEY,),
         ).fetchall()
         limit_dist = conn.execute(
             f"SELECT COALESCE(q.limit_state,'unknown') AS value,COUNT(*) AS c "
-            f"FROM funds f {_latest_join(SOURCE_EASTMONEY)} "
+            f"FROM published_qdii_funds f {_latest_join(SOURCE_EASTMONEY)} "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY value ORDER BY c DESC",
             (SOURCE_EASTMONEY,),
         ).fetchall()
         cls = conn.execute(
-            f"SELECT f.share_class, COUNT(*) AS c FROM funds f "
+            f"SELECT f.share_class, COUNT(*) AS c FROM published_qdii_funds f "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} GROUP BY f.share_class ORDER BY c DESC"
         ).fetchall()
         announcement_stats = conn.execute(
-            "SELECT COUNT(*),MAX(announcement_date) FROM official_announcements WHERE relevant=1"
+            "SELECT COUNT(*),MAX(announcement_date) FROM published_official_announcements WHERE relevant=1"
         ).fetchone()
     run_by_source = {_TASK_TO_SOURCE.get(r["task"]): r for r in run_rows}
     source_summary = {r["source"]: dict(r) for r in src_rows}
@@ -1262,10 +1510,6 @@ def stats():
         current = source_summary.get(r["source"])
         if current:
             current["count"] = max(current["count"], r["count"])
-            current["latest"] = max(
-                (value for value in (current["latest"], r["latest"]) if value),
-                default=None,
-            )
         else:
             source_summary[r["source"]] = dict(r)
     sources = []
@@ -1273,11 +1517,17 @@ def stats():
         source_summary.values(), key=lambda item: item["latest"] or "", reverse=True
     ):
         run = run_by_source.get(r["source"])
+        source_time = source_context.get(r["source"], {})
         sources.append({
             "source": r["source"],
             "display_name": SOURCE_DISPLAY.get(r["source"], r["source"]),
             "count": r["count"],
             "latest": r["latest"],
+            "observed_at": source_time.get("observed_at") or r["latest"],
+            "effective_at": source_time.get("effective_at"),
+            "freshness": source_time.get("freshness") or source_freshness(
+                r["source"], r["latest"], domain="qdii"
+            ),
             "last_run": ({"status": run["status"], "success": run["success"],
                           "no_data": run["no_data"], "fail": run["fail"],
                           "finished_at": run["finished_at"]}
@@ -1299,6 +1549,7 @@ def stats():
 
 
 @app.get("/api/bootstrap")
+@snapshot_response("qdii")
 def bootstrap():
     """一次返回首页首屏数据，减少公网往返与重复鉴权。"""
     return {
@@ -1309,6 +1560,21 @@ def bootstrap():
             purchase_status="", sale_status="", limit_state="", data_quality="",
             sort="buyable", limit=20, offset=0,
         ),
+    }
+
+
+@app.get("/api/version")
+def dataset_version():
+    """返回产品组合版本以及 QDII/ETF 各自的当前发布版本。"""
+    context = snapshot_context()
+    return {
+        "dataset_version": context["dataset_version"],
+        "qdii_snapshot_id": context["qdii_snapshot_id"],
+        "qdii_as_of": context["qdii_as_of"],
+        "qdii_source_as_of": context["qdii_source_as_of"],
+        "etf_snapshot_id": context["etf_snapshot_id"],
+        "etf_as_of": context["etf_as_of"],
+        "etf_source_as_of": context["etf_source_as_of"],
     }
 
 
@@ -1323,7 +1589,7 @@ def health_ready():
         with get_read_conn() as conn:
             conn.execute("SELECT 1").fetchone()
             funds = conn.execute(
-                f"SELECT COUNT(*) FROM funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}"
+                f"SELECT COUNT(*) FROM published_qdii_funds f WHERE f.is_qdii=1 AND {_RMB_FILTER}"
             ).fetchone()[0]
         return {"status": "ready", "otc_qdii_funds": funds}
     except Exception:

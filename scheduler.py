@@ -17,6 +17,10 @@ from collectors.announcements import collect_announcements  # noqa: E402
 from collectors.official_rules import (  # noqa: E402
     supported_announcement_count, sync_supported_official_rules,
 )
+from collectors.etf import (  # noqa: E402
+    collect_etf_announcements, collect_etf_metadata, collect_etf_quotes,
+)
+from db import get_conn  # noqa: E402
 from db import prune_analytics, prune_history  # noqa: E402
 from config import (  # noqa: E402
     ANALYTICS_AGGREGATE_RETENTION_DAYS, ANALYTICS_DETAIL_RETENTION_DAYS,
@@ -24,13 +28,50 @@ from config import (  # noqa: E402
     SOURCE_GUANGFA, TRADE_HOURS,
 )
 from quota_store import finish_run, start_run  # noqa: E402
+from snapshots import publish_snapshot  # noqa: E402
 
 log = logging.getLogger(__name__)
 BJT = timezone(timedelta(hours=8))  # 北京时间
 
+_TASK_SNAPSHOT_DOMAIN = {
+    "quota": "qdii",
+    "quota_gf": "qdii",
+    "quota_bosera": "qdii",
+    "quota_efunds": "qdii",
+    "announcements": "qdii",
+    "official_rules": "qdii",
+    "etf_metadata": "etf",
+    "etf_quotes": "etf",
+    "etf_announcements": "etf",
+}
+
 
 def is_trade_time():
     return datetime.now(BJT).hour in TRADE_HOURS
+
+
+def is_etf_trade_time(now=None):
+    """沪深连续竞价时段；午休、集合竞价和收盘后不采集。"""
+    current = (now or datetime.now(BJT)).time()
+    return ((current.hour, current.minute) >= (9, 30)
+            and (current.hour, current.minute) <= (11, 30)) or (
+        (current.hour, current.minute) >= (13, 0)
+        and (current.hour, current.minute) <= (15, 0)
+    )
+
+
+def _etf_count():
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM etf_metadata WHERE active=1"
+        ).fetchone()[0]
+
+
+def _etf_candidate_count():
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM funds WHERE active=1 AND trade_mode='exchange' AND is_qdii=1"
+        ).fetchone()[0]
 
 
 def _run_task(task, source, total, collect_fn, label):
@@ -48,6 +89,15 @@ def _run_task(task, source, total, collect_fn, label):
         log.exception("%s失败", label)
         status, msg = "fail", str(e)
         f = max(f, total - s - n)
+    domain = _TASK_SNAPSHOT_DOMAIN.get(task)
+    if domain and status != "fail":
+        try:
+            snapshot_id = publish_snapshot(domain)
+            log.info("%s发布快照: %s", label, snapshot_id)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("%s快照发布失败", label)
+            status = "fail"
+            msg = f"采集完成但快照发布失败: {exc}"
     finish_run(run_id, status, s, n, f, msg)
     log.info("%s完成: 成功%d 无数据%d 失败%d", label, s, n, f)
     return s, n, f
@@ -64,6 +114,14 @@ def _run_fund_list():
     except Exception as e:  # noqa: BLE001
         log.exception("基金清单更新失败")
         status, msg = "fail", str(e)
+    if status != "fail":
+        try:
+            snapshot_id = publish_snapshot("qdii")
+            log.info("基金清单发布快照: %s", snapshot_id)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("基金清单快照发布失败")
+            status = "fail"
+            msg = f"清单采集完成但快照发布失败: {exc}"
     finish_run(run_id, status, qdii, 0, int(status == "fail"), msg, total=total)
     return total, qdii
 
@@ -128,9 +186,39 @@ def job_official_rules():
     )
 
 
+def job_etf_metadata():
+    total = _etf_candidate_count()
+    _run_task(
+        "etf_metadata", "sse_szse", total,
+        lambda run_id: collect_etf_metadata(), "ETF 元数据采集",
+    )
+
+
+def job_etf_quotes():
+    if not is_etf_trade_time():
+        log.info("非 ETF 连续竞价时段, 跳过行情采集")
+        return
+    total = _etf_count()
+    _run_task(
+        "etf_quotes", "sse_szse", total,
+        lambda run_id: collect_etf_quotes(), "ETF 行情采集",
+    )
+
+
+def job_etf_announcements():
+    total = _etf_count()
+    _run_task(
+        "etf_announcements", "sse_szse", total,
+        lambda run_id: collect_etf_announcements(), "ETF 官方公告采集",
+    )
+
+
 def job_maintenance():
     snapshots, logs = prune_history()
+    qdii_snapshot = publish_snapshot("qdii")
+    etf_snapshot = publish_snapshot("etf")
     log.info("历史清理完成: 快照%d 运行日志%d", snapshots, logs)
+    log.info("清理后发布快照: qdii=%s etf=%s", qdii_snapshot, etf_snapshot)
 
 
 def job_analytics_maintenance():
@@ -166,9 +254,14 @@ def start_scheduler():
     # 官方公告元数据每日低频采集；访问明细每日清理，业务历史仍按周清理。
     sched.add_job(job_announcements, CronTrigger(day_of_week="mon-fri", hour=8, minute=35))
     sched.add_job(job_official_rules, CronTrigger(day_of_week="mon-fri", hour=8, minute=55))
+    sched.add_job(job_etf_metadata, CronTrigger(day_of_week="mon-fri", hour=8, minute=20))
+    sched.add_job(job_etf_announcements, CronTrigger(day_of_week="mon-fri", hour=8, minute=45))
+    sched.add_job(job_etf_quotes, CronTrigger(
+        day_of_week="mon-fri", hour="9-11,13-15", minute="*/5"
+    ))
     sched.add_job(job_analytics_maintenance, CronTrigger(hour=3, minute=10))
     sched.add_job(job_maintenance, CronTrigger(day_of_week="sun", hour=3, minute=20))
-    log.info("调度器已启动: 公告8:35, 公告规则8:55, 清单9:30, 限额10:05, 广发10:35, 博时10:40, 易方达10:45")
+    log.info("调度器已启动: ETF元数据8:20, ETF公告8:45, ETF行情连续竞价每5分钟; 场外任务保持原计划")
     try:
         sched.start()
     except (KeyboardInterrupt, SystemExit):
@@ -234,11 +327,42 @@ def run_once_fund_list():
     print(f"基金清单更新: 共{total}只, QDII {qdii}只")
 
 
+def run_once_etf_metadata(limit=None):
+    total = limit or _etf_candidate_count()
+    s, n, f = _run_task(
+        "etf_metadata", "sse_szse", total,
+        lambda run_id: collect_etf_metadata(limit=limit), "ETF 元数据采集",
+    )
+    print(f"ETF 元数据采集完成: 成功{s} 无数据{n} 失败{f}")
+    return s, n, f
+
+
+def run_once_etf_quotes(limit=None):
+    total = limit or _etf_count()
+    s, n, f = _run_task(
+        "etf_quotes", "sse_szse", total,
+        lambda run_id: collect_etf_quotes(limit=limit), "ETF 行情采集",
+    )
+    print(f"ETF 行情采集完成: 成功{s} 无数据{n} 失败{f}")
+    return s, n, f
+
+
+def run_once_etf_announcements(limit=None):
+    total = limit or _etf_count()
+    s, n, f = _run_task(
+        "etf_announcements", "sse_szse", total,
+        lambda run_id: collect_etf_announcements(limit=limit), "ETF 官方公告采集",
+    )
+    print(f"ETF 官方公告采集完成: 成功{s} 无数据{n} 失败{f}")
+    return s, n, f
+
+
 if __name__ == "__main__":
     import argparse
     p = argparse.ArgumentParser(description="QDII额度调度器")
     p.add_argument("cmd", choices=["serve", "quota", "gfquota", "boseraquota", "efundsquota",
-                                   "fundlist", "announcements", "officialrules", "maintenance"],
+                                   "fundlist", "announcements", "officialrules", "etfmeta",
+                                   "etfquotes", "etfannouncements", "maintenance"],
                    nargs="?", default="serve",
                    help="serve=启动定时; quota=代销; gfquota/boseraquota=官网公开限额; efundsquota=官网直销; fundlist=更新清单; announcements=官方公告; officialrules=解析已支持公告正文; maintenance=历史清理")
     p.add_argument("--limit", type=int, help="quota/gfquota/announcements 时仅处理前 N 只")
@@ -263,5 +387,11 @@ if __name__ == "__main__":
             run_once_announcements(args.limit)
         elif args.cmd == "officialrules":
             run_once_official_rules()
+        elif args.cmd == "etfmeta":
+            run_once_etf_metadata(args.limit)
+        elif args.cmd == "etfquotes":
+            run_once_etf_quotes(args.limit)
+        elif args.cmd == "etfannouncements":
+            run_once_etf_announcements(args.limit)
         elif args.cmd == "maintenance":
             job_maintenance()

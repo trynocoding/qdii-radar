@@ -94,6 +94,75 @@ CREATE TABLE IF NOT EXISTS collect_log (
 );
 CREATE INDEX IF NOT EXISTS idx_collect_task_id ON collect_log(task, id);
 
+-- 场内 QDII ETF 使用独立语义，不与场外额度当前值/历史表混用。
+CREATE TABLE IF NOT EXISTS etf_metadata (
+    code              TEXT PRIMARY KEY,
+    exchange          TEXT NOT NULL,
+    short_name        TEXT NOT NULL,
+    official_name     TEXT,
+    tracking_target   TEXT,
+    manager           TEXT,
+    listing_date      TEXT,
+    confirmation      TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    source_url        TEXT NOT NULL,
+    active            INTEGER NOT NULL DEFAULT 1,
+    updated_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_etf_metadata_scope
+    ON etf_metadata(active, exchange, tracking_target, code);
+
+CREATE TABLE IF NOT EXISTS etf_quotes (
+    code              TEXT PRIMARY KEY,
+    exchange          TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    price             REAL,
+    previous_close    REAL,
+    change_pct        REAL,
+    amount            REAL,
+    iopv              REAL,
+    premium_pct       REAL,
+    trade_status      TEXT NOT NULL DEFAULT 'unknown',
+    quote_at          TEXT NOT NULL,
+    price_at          TEXT,
+    iopv_at           TEXT,
+    is_stale          INTEGER NOT NULL DEFAULT 0,
+    updated_at        TEXT NOT NULL,
+    FOREIGN KEY(code) REFERENCES etf_metadata(code)
+);
+CREATE INDEX IF NOT EXISTS idx_etf_quotes_sort
+    ON etf_quotes(premium_pct, amount, change_pct, code);
+
+CREATE TABLE IF NOT EXISTS etf_daily (
+    code              TEXT NOT NULL,
+    trade_date        TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    close_price       REAL,
+    iopv              REAL,
+    premium_pct       REAL,
+    amount            REAL,
+    quote_at          TEXT NOT NULL,
+    PRIMARY KEY(code, trade_date),
+    FOREIGN KEY(code) REFERENCES etf_metadata(code)
+);
+CREATE INDEX IF NOT EXISTS idx_etf_daily_code_date
+    ON etf_daily(code, trade_date DESC);
+
+CREATE TABLE IF NOT EXISTS etf_announcements (
+    source_key        TEXT PRIMARY KEY,
+    code              TEXT NOT NULL,
+    exchange          TEXT NOT NULL,
+    title             TEXT NOT NULL,
+    announcement_date TEXT,
+    url               TEXT NOT NULL,
+    category          TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    fetched_at        TEXT NOT NULL,
+    FOREIGN KEY(code) REFERENCES etf_metadata(code)
+);
+CREATE INDEX IF NOT EXISTS idx_etf_announcement_code_date
+    ON etf_announcements(code, announcement_date DESC);
+
 -- 官方公告证据层：只保存可追溯元数据；结构化额度规则留空时不做猜测。
 CREATE TABLE IF NOT EXISTS official_announcements (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -184,6 +253,43 @@ CREATE TABLE IF NOT EXISTS analytics_dimension_daily (
 );
 CREATE INDEX IF NOT EXISTS idx_analytics_dimension_day
     ON analytics_dimension_daily(dimension, day);
+
+-- 面向查询端的原子发布读模型。采集器只写上面的运行表；任务完成后由
+-- snapshots 模块在同一事务中重建对应域并切换 dataset_state 指针。
+CREATE TABLE IF NOT EXISTS published_qdii_funds AS
+    SELECT * FROM funds WHERE 0;
+CREATE TABLE IF NOT EXISTS published_quota_current AS
+    SELECT * FROM quota_current WHERE 0;
+CREATE TABLE IF NOT EXISTS published_quota_snapshots AS
+    SELECT * FROM quota_snapshots WHERE 0;
+CREATE TABLE IF NOT EXISTS published_official_announcements AS
+    SELECT * FROM official_announcements WHERE 0;
+CREATE TABLE IF NOT EXISTS published_official_quota_rules AS
+    SELECT * FROM official_quota_rules WHERE 0;
+
+CREATE TABLE IF NOT EXISTS published_etf_metadata AS
+    SELECT * FROM etf_metadata WHERE 0;
+CREATE TABLE IF NOT EXISTS published_etf_quotes AS
+    SELECT * FROM etf_quotes WHERE 0;
+CREATE TABLE IF NOT EXISTS published_etf_daily AS
+    SELECT * FROM etf_daily WHERE 0;
+CREATE TABLE IF NOT EXISTS published_etf_announcements AS
+    SELECT * FROM etf_announcements WHERE 0;
+
+CREATE TABLE IF NOT EXISTS dataset_state (
+    singleton             INTEGER PRIMARY KEY CHECK(singleton=1),
+    dataset_generation    INTEGER NOT NULL DEFAULT 0,
+    dataset_version       TEXT,
+    qdii_generation       INTEGER NOT NULL DEFAULT 0,
+    qdii_snapshot_id      TEXT,
+    qdii_as_of            TEXT,
+    qdii_source_as_of     TEXT NOT NULL DEFAULT '{}',
+    etf_generation        INTEGER NOT NULL DEFAULT 0,
+    etf_snapshot_id       TEXT,
+    etf_as_of             TEXT,
+    etf_source_as_of      TEXT NOT NULL DEFAULT '{}',
+    updated_at            TEXT
+);
 """
 
 
@@ -205,6 +311,30 @@ def _create_query_indexes(conn):
             ON official_quota_rules(fund_code, effective_at DESC, announcement_id DESC);
         CREATE INDEX IF NOT EXISTS idx_funds_public_scope
             ON funds(is_qdii, active, trade_mode, currency, code);
+        CREATE INDEX IF NOT EXISTS idx_published_qdii_funds_scope
+            ON published_qdii_funds(is_qdii, active, trade_mode, currency, code);
+        CREATE INDEX IF NOT EXISTS idx_published_quota_scope
+            ON published_quota_current(source, investor_type, operation, fund_code);
+        CREATE INDEX IF NOT EXISTS idx_published_quota_status
+            ON published_quota_current(source, investor_type, operation,
+                                       purchase_status, sale_status, limit_state,
+                                       daily_limit_yuan DESC, fund_code);
+        CREATE INDEX IF NOT EXISTS idx_published_quota_history
+            ON published_quota_snapshots(fund_code, source, collected_at);
+        CREATE INDEX IF NOT EXISTS idx_published_announcement_latest
+            ON published_official_announcements(
+                fund_code, relevant, announcement_date DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_published_rule_effective
+            ON published_official_quota_rules(
+                fund_code, effective_at DESC, announcement_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_published_etf_metadata_scope
+            ON published_etf_metadata(active, exchange, tracking_target, code);
+        CREATE INDEX IF NOT EXISTS idx_published_etf_quotes_sort
+            ON published_etf_quotes(premium_pct, amount, change_pct, code);
+        CREATE INDEX IF NOT EXISTS idx_published_etf_daily_date
+            ON published_etf_daily(code, trade_date DESC);
+        CREATE INDEX IF NOT EXISTS idx_published_etf_announcement_date
+            ON published_etf_announcements(code, announcement_date DESC);
         """
     )
 
@@ -256,6 +386,8 @@ def init_db():
                 conn.execute("PRAGMA journal_size_limit=67108864")
                 conn.executescript(SCHEMA)
                 _create_query_indexes(conn)
+                from snapshots import initialize_snapshots
+                initialize_snapshots(conn)
                 conn.execute("PRAGMA optimize")
         _initialized = True
         _initialized_path = path
@@ -329,6 +461,9 @@ def prune_history(history_days=HISTORY_RETENTION_DAYS,
         snapshots = conn.execute(
             "DELETE FROM quota_snapshots WHERE observed_at < ?", (history_cutoff,)
         ).rowcount
+        conn.execute(
+            "DELETE FROM etf_daily WHERE trade_date < ?", (history_cutoff[:10],)
+        )
         logs = conn.execute(
             "DELETE FROM collect_log WHERE started_at < ?", (log_cutoff,)
         ).rowcount

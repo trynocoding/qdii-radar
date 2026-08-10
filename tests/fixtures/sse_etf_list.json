@@ -1,0 +1,8 @@
+{
+  "pageHelp": {
+    "data": [
+      {"fundCode":"513100","secNameFull":"纳指ETF国泰","fundAbbr":"纳指ETF","subClass":"33","INDEX_NAME":"纳斯达克100指数","INDEX_CODE":"NDX","companyName":"国泰基金管理有限公司","listingDate":"20130515"},
+      {"fundCode":"510300","secNameFull":"沪深300ETF","fundAbbr":"300ETF","subClass":"03","INDEX_NAME":"沪深300指数","companyName":"测试基金","listingDate":"20120528"}
+    ]
+  }
+}
