@@ -156,6 +156,8 @@
   tr.data-row:hover td:first-child,tr.etf-data-row:hover td:first-child{box-shadow:inset 2px 0 0 var(--primary);}
   .code{font-family:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;color:var(--primary);font-weight:700;}
   .limit-val{font-weight:680;font-variant-numeric:tabular-nums;}
+  .etf-change-up{color:var(--red);}
+  .etf-change-down{color:var(--green);}
   .type{color:var(--text-dim);font-size:12px;}
   .muted{color:var(--text-faint);font-size:12px;}
   .arrow{margin:0 5px;color:var(--text-faint);}
@@ -963,6 +965,12 @@ function fmtPct(value){
   if(value==null) return '暂无可靠数据';
   return `${Number(value)>0?'+':''}${Number(value).toFixed(2)}%`;
 }
+function etf_change_class(value){
+  const change=Number(value);
+  if(change>0) return 'etf-change-up';
+  if(change<0) return 'etf-change-down';
+  return '';
+}
 function fmtAmount(value){
   if(value==null) return '-';
   const n=Number(value);
@@ -1034,7 +1042,7 @@ async function loadEtfs(page=1){
     tbody.innerHTML=(data.items||[]).map(item=>`<tr class="etf-data-row" data-etf-code="${esc(item.code)}" tabindex="0">
       <td class="code">${esc(item.code)}</td><td>${esc(item.name)}</td>
       <td>${item.exchange==='SSE'?'上交所':'深交所'}</td><td class="type">${trackingTargetCell(item)}</td>
-      <td class="limit-val">${fmtDecimal(item.price)}</td><td>${item.change_pct==null?'-':fmtPct(item.change_pct)}</td>
+      <td class="limit-val">${fmtDecimal(item.price)}</td><td class="limit-val ${etf_change_class(item.change_pct)}">${item.change_pct==null?'-':fmtPct(item.change_pct)}</td>
       <td>${fmtAmount(item.amount)}</td><td title="${esc(item.iopv_note||'基金份额参考净值')}"><span class="iopv-value">${fmtDecimal(item.iopv,4)}</span><span class="premium-note">${timeHtml(item.iopv_at)} · ${esc(item.iopv_origin||'来源未知')}</span></td>
       <td class="limit-val premium-risk-${esc(item.premium_risk_level||'unavailable')}" title="${esc(item.premium_risk_note||'')}">${premiumRiskCell(item)}</td><td>${marketSecurityTag(item.market_session,item.security_status)}${statusAnnouncementLink(item)}</td>
       <td class="muted">${esc(item.source_name||'-')} · ${timeHtml(item.quote_at)}${item.is_stale?' · 已陈旧':''}</td></tr>`).join('')||'<tr><td colspan="11" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';

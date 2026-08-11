@@ -150,6 +150,16 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("sale==='not_sold'", TEMPLATE)
         self.assertNotIn("<th>申购状态</th><th>天天渠道</th>", TEMPLATE)
 
+    def test_etf_change_percentage_uses_a_share_market_colors(self):
+        self.assertIn("function etf_change_class(value)", TEMPLATE)
+        self.assertIn("return 'etf-change-up'", TEMPLATE)
+        self.assertIn("return 'etf-change-down'", TEMPLATE)
+        self.assertIn(".etf-change-up{color:var(--red)", TEMPLATE)
+        self.assertIn(".etf-change-down{color:var(--green)", TEMPLATE)
+        self.assertIn(
+            "class=\"limit-val ${etf_change_class(item.change_pct)}\"", TEMPLATE
+        )
+
     def test_data_state_is_not_presented_as_fund_quality(self):
         self.assertIn(">数据状态</th>", TEMPLATE)
         self.assertIn('aria-label="数据状态"', TEMPLATE)
