@@ -1,6 +1,7 @@
 import json
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import app
 import db
@@ -207,6 +208,76 @@ class TestAppScope(TemporaryDatabaseCase):
             dashboard["top_explicit_limits"][0]["limit_state"], "known_amount"
         )
         self.assertEqual(trends["items"], [])
+
+    def test_dashboard_returns_every_change_event_from_last_30_days(self):
+        now = app._now()
+        if now.tzinfo is not None:
+            now = now.astimezone(app.BJT).replace(tzinfo=None)
+        rows = [
+            (40, 1000),
+            (20, 2000),
+            (10, 3000),
+            (2, 4000),
+        ]
+        with db.get_conn() as conn:
+            conn.execute(
+                "DELETE FROM quota_snapshots WHERE fund_code='000001'"
+            )
+            conn.executemany(
+                "INSERT INTO quota_snapshots "
+                "(fund_code,source,subscribe_status,daily_limit_yuan,"
+                "daily_limit_raw,collected_at,is_anomaly,channel,"
+                "investor_type,operation) VALUES "
+                "('000001','eastmoney','限大额',?,?,?,?,"
+                "'distributor','individual','subscription')",
+                [
+                    (
+                        amount,
+                        f"{amount}元",
+                        (now - timedelta(days=days)).isoformat(timespec="seconds"),
+                        0,
+                    )
+                    for days, amount in rows
+                ],
+            )
+        self.publish_qdii()
+
+        changes = [
+            item for item in app.dashboard()["recent_changes"]
+            if item["code"] == "000001"
+        ]
+
+        self.assertEqual(
+            [item["cur_limit"] for item in changes],
+            [4000, 3000, 2000],
+        )
+
+    def test_dashboard_source_difference_summary_is_not_truncated_at_50(self):
+        codes = ["000001"]
+        for number in range(100000, 100055):
+            code = str(number)
+            codes.append(code)
+            self.add_fund(code, f"测试来源差异{code}(QDII)A")
+            save_observation(
+                code, "eastmoney", observation("限大额", 5000, "5000元"),
+            )
+        self.publish_qdii()
+        rules = {
+            code: [{
+                "source": "guangfa",
+                "channel_scope": "official_public",
+                "subscribe_status": "限大额",
+                "daily_limit_yuan": 100,
+                "daily_limit_raw": "100元",
+                "freshness": "fresh",
+            }]
+            for code in codes
+        }
+
+        with patch.object(app, "_official_rules_for_codes", return_value=rules):
+            cross_check = app.dashboard()["cross_check"]
+
+        self.assertEqual(len(cross_check), 56)
 
     def test_comparison_does_not_treat_official_limit_as_distributor_fill(self):
         save_observation(

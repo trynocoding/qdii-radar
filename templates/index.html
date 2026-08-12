@@ -302,7 +302,8 @@
     .advanced-filters select{width:100%;min-width:0;}
     input,select,button.btn,.advanced-toggle{height:44px;}
     .quick-filters.index-filters{display:none;}
-    .quick-filters.decision-filters{overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px;}
+    .quick-filters.decision-filters{overflow:visible;flex-wrap:wrap;padding-bottom:0;}
+    .quick-filters.decision-filters [data-decision-filter]:not([data-decision-filter="purchasable"]){display:none;}
     .quick-filter{min-height:40px;white-space:nowrap;}
     .results-meta{align-items:flex-start;flex-direction:column;gap:2px;}
     #list-table thead,#etf-table thead{display:none;}
@@ -1041,34 +1042,36 @@ function setQuickFilter(value){
   search();
 }
 
+const DECISION_FILTER_FIELDS=['purchase_status','sale_status','limit_state','data_quality','max_limit'];
+const DECISION_FILTER_VALUES={
+  purchasable:{purchase_status:'purchasable',sale_status:'on_sale'},
+  'limit-100':{purchase_status:'purchasable',sale_status:'on_sale',max_limit:'100'},
+  'limit-1000':{purchase_status:'purchasable',sale_status:'on_sale',max_limit:'1000'},
+  anomaly:{data_quality:'anomaly'}
+};
+function decisionFilterIsActive(key){
+  const values=DECISION_FILTER_VALUES[key]||{};
+  return DECISION_FILTER_FIELDS.every(id=>document.getElementById(id).value===(values[id]||''));
+}
+
 function updateFilterUi(){
   const advancedIds=['share_class','sale_status','limit_state','data_quality','max_limit'];
   const count=advancedIds.filter(id=>document.getElementById(id).value).length;
   document.getElementById('advanced-filter-count').textContent=count;
   document.querySelectorAll('[data-decision-filter]').forEach(button=>{
-    const key=button.dataset.decisionFilter;
-    const active=(key==='purchasable'&&document.getElementById('purchase_status').value==='purchasable'&&document.getElementById('sale_status').value==='on_sale'&&!document.getElementById('max_limit').value)
-      ||(key==='limit-100'&&document.getElementById('max_limit').value==='100')
-      ||(key==='limit-1000'&&document.getElementById('max_limit').value==='1000')
-      ||(key==='anomaly'&&document.getElementById('data_quality').value==='anomaly');
+    const active=decisionFilterIsActive(button.dataset.decisionFilter);
     button.classList.toggle('active',active);
     button.setAttribute('aria-pressed',active?'true':'false');
   });
 }
 
 function applyDecisionFilter(key){
-  ['purchase_status','sale_status','limit_state','data_quality','max_limit'].forEach(id=>{
+  DECISION_FILTER_FIELDS.forEach(id=>{
     document.getElementById(id).value='';
   });
-  if(key==='purchasable'){
-    document.getElementById('purchase_status').value='purchasable';
-    document.getElementById('sale_status').value='on_sale';
-  }
-  else if(key==='limit-100'||key==='limit-1000'){
-    document.getElementById('purchase_status').value='purchasable';
-    document.getElementById('sale_status').value='on_sale';
-    document.getElementById('max_limit').value=key==='limit-100'?'100':'1000';
-  }else if(key==='anomaly')document.getElementById('data_quality').value='anomaly';
+  Object.entries(DECISION_FILTER_VALUES[key]||{}).forEach(([id,value])=>{
+    document.getElementById(id).value=value;
+  });
   search();
 }
 

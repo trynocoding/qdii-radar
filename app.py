@@ -1170,6 +1170,8 @@ def list_qdii(q: str = Query(default=""),
     """个人场外人民币 QDII 列表及代销/基金公司官网当前信息。
 
     返回 total_count(匹配总数,不含分页)与 items(当前页)。
+    max_limit 仅匹配天天基金在售、可申购且披露了明确单日金额的份额，
+    并以人民币元为上限过滤；未披露额度和暂停申购不进入结果。
     """
     # 测试和 bootstrap 会直接调用端点函数；此时未显式传入的 FastAPI Query
     # 默认值不是字符串，先归一化为公开 API 的空筛选语义。
@@ -1534,9 +1536,17 @@ def list_announcements(q: str = Query(default=""),
 @app.get("/api/dashboard")
 @snapshot_response("qdii")
 def dashboard():
-    """看板：明确额度 TOP + 近期变化 + 异常(均限人民币非后端份额)。"""
+    """看板：明确额度 TOP + 30 天完整变化 + 异常(均限人民币非后端份额)。"""
     with get_read_conn() as conn:
         cutoff = _stale_cutoff()
+        change_now = _now()
+        if change_now.tzinfo is None:
+            change_now = change_now.replace(tzinfo=BJT)
+        else:
+            change_now = change_now.astimezone(BJT)
+        change_cutoff = (
+            change_now - timedelta(days=30)
+        ).replace(tzinfo=None).isoformat(timespec="seconds")
         top = conn.execute(
             f"SELECT f.code, f.name, f.share_class, q.subscribe_status, "
             f"q.daily_limit_yuan, q.daily_limit_raw, q.observed_at AS collected_at, "
@@ -1553,23 +1563,37 @@ def dashboard():
         ).fetchall()
 
         changes = conn.execute(
-            f"SELECT f.code, f.name, f.share_class, "
-            "cur.subscribe_status AS cur_status, cur.daily_limit_yuan AS cur_limit, "
-            "prev.subscribe_status AS prev_status, prev.daily_limit_yuan AS prev_limit, "
-            "cur.daily_limit_raw AS cur_limit_raw, cur.is_anomaly AS cur_anomaly, "
-            "cur.collected_at "
-            "FROM published_qdii_funds f "
-            "JOIN published_quota_snapshots cur ON cur.fund_code=f.code AND cur.source=? "
-            "  AND cur.collected_at=(SELECT MAX(collected_at) FROM published_quota_snapshots "
-            "  WHERE fund_code=f.code AND source=?) "
-            "JOIN published_quota_snapshots prev ON prev.fund_code=f.code AND prev.source=? "
-            "  AND prev.collected_at=(SELECT MAX(collected_at) FROM published_quota_snapshots "
-            "  WHERE fund_code=f.code AND source=? AND collected_at<cur.collected_at) "
+            "WITH history AS ("
+            "  SELECT q.fund_code,q.subscribe_status,q.daily_limit_yuan,"
+            "         q.daily_limit_raw,q.is_anomaly,q.collected_at,"
+            "         LAG(q.subscribe_status) OVER ("
+            "           PARTITION BY q.fund_code ORDER BY q.collected_at,q.id"
+            "         ) AS prev_status,"
+            "         LAG(q.daily_limit_yuan) OVER ("
+            "           PARTITION BY q.fund_code ORDER BY q.collected_at,q.id"
+            "         ) AS prev_limit,"
+            "         LAG(q.collected_at) OVER ("
+            "           PARTITION BY q.fund_code ORDER BY q.collected_at,q.id"
+            "         ) AS prev_collected_at "
+            "  FROM published_quota_snapshots q "
+            "  WHERE q.source=? AND q.investor_type='individual' "
+            "    AND q.operation='subscription'"
+            ") "
+            f"SELECT f.code,f.name,f.share_class,"
+            "history.subscribe_status AS cur_status,"
+            "history.daily_limit_yuan AS cur_limit,"
+            "history.prev_status,history.prev_limit,"
+            "history.daily_limit_raw AS cur_limit_raw,"
+            "history.is_anomaly AS cur_anomaly,history.collected_at "
+            "FROM history JOIN published_qdii_funds f "
+            "ON f.code=history.fund_code "
             f"WHERE f.is_qdii=1 AND {_RMB_FILTER} "
-            "  AND (cur.subscribe_status IS NOT prev.subscribe_status "
-            "       OR cur.daily_limit_yuan IS NOT prev.daily_limit_yuan) "
-            "ORDER BY cur.collected_at DESC LIMIT 30",
-            (SOURCE_EASTMONEY,) * 4,
+            "AND history.prev_collected_at IS NOT NULL "
+            "AND history.collected_at>=? "
+            "AND (history.subscribe_status IS NOT history.prev_status "
+            "     OR history.daily_limit_yuan IS NOT history.prev_limit) "
+            "ORDER BY history.collected_at DESC,history.fund_code",
+            (SOURCE_EASTMONEY, change_cutoff),
         ).fetchall()
 
         anomaly = conn.execute(
@@ -1624,8 +1648,6 @@ def dashboard():
             d.get("official_limit"), d.get("official_source"),
             d.get("official_channel"), d.get("official_freshness"))
         cross_check.append(d)
-        if len(cross_check) >= 50:
-            break
     return {
         "top_explicit_limits": [dict(r) for r in top],
         "recent_changes": recent_changes,

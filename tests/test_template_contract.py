@@ -42,7 +42,8 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('id="list-result-count"', TEMPLATE)
         self.assertIn('data-decision-filter="limit-100"', TEMPLATE)
         self.assertIn('data-decision-filter="anomaly"', TEMPLATE)
-        self.assertIn("['purchase_status','sale_status','limit_state','data_quality','max_limit'].forEach", TEMPLATE)
+        self.assertIn("const DECISION_FILTER_VALUES", TEMPLATE)
+        self.assertIn("DECISION_FILTER_FIELDS.forEach", TEMPLATE)
 
     def test_search_refresh_keeps_existing_rows_until_response_arrives(self):
         self.assertIn("const hasRenderedResults = tbody.dataset.loaded === 'true'", TEMPLATE)
@@ -106,7 +107,11 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("fetch('/api/bootstrap')", TEMPLATE)
         self.assertIn("loadStats(r.stats)", TEMPLATE)
         self.assertIn("loadDashboard(r.dashboard)", TEMPLATE)
-        self.assertIn("Promise.allSettled([loadStats(), loadDashboard(), search(), loadDecisionSummaryCounts()])", TEMPLATE)
+        self.assertIn(
+            "Promise.allSettled([loadStats(), loadDashboard(), search(), "
+            "loadDecisionSummaryCounts()])",
+            TEMPLATE,
+        )
         self.assertNotIn("loadTrends(r.trends)", TEMPLATE)
 
     def test_homepage_is_search_first_and_has_trust_contract(self):
@@ -129,6 +134,10 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('id="advanced-filters"', TEMPLATE)
         self.assertIn(".view-tabs{display:grid", TEMPLATE)
         self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", TEMPLATE)
+        self.assertIn(
+            '[data-decision-filter]:not([data-decision-filter="purchasable"])',
+            TEMPLATE,
+        )
 
     def test_dashboard_has_change_and_source_difference_filters(self):
         self.assertIn('data-change-days="7"', TEMPLATE)
