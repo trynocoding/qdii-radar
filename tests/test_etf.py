@@ -328,7 +328,7 @@ class TestEtfTemplate(TemporaryDatabaseCase):
             encoding="utf-8"
         )
         self.assertIn('data-view="etf"', html)
-        self.assertIn("tab.dataset.view==='etf'&&!etfLoaded", html)
+        self.assertIn("name==='etf'&&!etfLoaded", html)
         self.assertIn("if(!hadRows)", html)
         self.assertIn("#etf-table tbody tr.etf-data-row", html)
         self.assertIn("溢价风险 高→低", html)

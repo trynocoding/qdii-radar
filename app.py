@@ -1162,6 +1162,7 @@ def list_qdii(q: str = Query(default=""),
               sale_status: str = Query(default=""),
               limit_state: str = Query(default=""),
               data_quality: str = Query(default=""),
+              max_limit: int | None = Query(default=None, gt=0, le=100_000_000),
               share_class: str = Query(default=""),
               sort: str = Query(default="buyable"),
               limit: int = Query(default=20, ge=1, le=100),
@@ -1176,6 +1177,7 @@ def list_qdii(q: str = Query(default=""),
     sale_status = sale_status if isinstance(sale_status, str) else ""
     limit_state = limit_state if isinstance(limit_state, str) else ""
     data_quality = data_quality if isinstance(data_quality, str) else ""
+    max_limit = max_limit if isinstance(max_limit, int) else None
     cutoff = _stale_cutoff()
     select_cols = (
         "f.code, f.name, f.type, f.currency, f.share_class, "
@@ -1230,6 +1232,12 @@ def list_qdii(q: str = Query(default=""),
         filters.append(quality_filters[data_quality])
         if data_quality in {"stale", "valid"}:
             filter_params.append(cutoff)
+    if max_limit is not None:
+        filters.append(
+            "q.purchase_status='purchasable' AND q.sale_status='on_sale' "
+            "AND q.limit_state='known_amount' AND q.daily_limit_yuan<=?"
+        )
+        filter_params.append(max_limit)
     if share_class:
         sc = "-" if share_class == "无" else share_class
         filters.append("f.share_class=?")
@@ -1791,7 +1799,7 @@ def bootstrap():
         "qdii": list_qdii(
             q="", quick="", share_class="",
             purchase_status="", sale_status="", limit_state="", data_quality="",
-            sort="buyable", limit=20, offset=0,
+            max_limit=None, sort="buyable", limit=20, offset=0,
         ),
     }
 

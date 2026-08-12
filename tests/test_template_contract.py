@@ -32,11 +32,17 @@ class TestSearchTemplateContract(unittest.TestCase):
             "document.getElementById(id).addEventListener('change', ()=>search())",
             TEMPLATE,
         )
-        self.assertIn(
-            "document.getElementById('search-btn').addEventListener('click', ()=>search())",
-            TEMPLATE,
-        )
+        self.assertIn("searchDebounce=setTimeout(()=>search(),280)", TEMPLATE)
+        self.assertNotIn('id="search-btn"', TEMPLATE)
         self.assertIn('id="clear-filters"', TEMPLATE)
+
+    def test_decision_filters_are_server_backed_and_report_result_count(self):
+        self.assertIn('id="max_limit"', TEMPLATE)
+        self.assertIn("if(maxLimit) params.set('max_limit',maxLimit)", TEMPLATE)
+        self.assertIn('id="list-result-count"', TEMPLATE)
+        self.assertIn('data-decision-filter="limit-100"', TEMPLATE)
+        self.assertIn('data-decision-filter="anomaly"', TEMPLATE)
+        self.assertIn("['purchase_status','sale_status','limit_state','data_quality','max_limit'].forEach", TEMPLATE)
 
     def test_search_refresh_keeps_existing_rows_until_response_arrives(self):
         self.assertIn("const hasRenderedResults = tbody.dataset.loaded === 'true'", TEMPLATE)
@@ -71,7 +77,7 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("const SEARCH_PAGE_SIZE = 20", TEMPLATE)
         self.assertIn("offset:String(offset)", TEMPLATE)
         self.assertIn("const DASHBOARD_PAGE_SIZE = 10", TEMPLATE)
-        self.assertIn("dashboardData[key].slice", TEMPLATE)
+        self.assertIn("filtered.slice(start,start+DASHBOARD_PAGE_SIZE)", TEMPLATE)
 
     def test_changes_and_anomalies_use_full_width_panels(self):
         self.assertNotIn('<div class="cols-2">', TEMPLATE)
@@ -100,9 +106,7 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("fetch('/api/bootstrap')", TEMPLATE)
         self.assertIn("loadStats(r.stats)", TEMPLATE)
         self.assertIn("loadDashboard(r.dashboard)", TEMPLATE)
-        self.assertIn(
-            "Promise.allSettled([loadStats(), loadDashboard(), search()])", TEMPLATE
-        )
+        self.assertIn("Promise.allSettled([loadStats(), loadDashboard(), search(), loadDecisionSummaryCounts()])", TEMPLATE)
         self.assertNotIn("loadTrends(r.trends)", TEMPLATE)
 
     def test_homepage_is_search_first_and_has_trust_contract(self):
@@ -113,8 +117,28 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('rel="canonical"', TEMPLATE)
         self.assertIn('property="og:title"', TEMPLATE)
 
+    def test_homepage_exposes_clickable_decision_summary(self):
+        for action in ("purchasable", "changes", "cross", "etf"):
+            self.assertIn(f'data-summary-action="{action}"', TEMPLATE)
+        self.assertIn('id="decision-summary"', TEMPLATE)
+        self.assertIn("renderDecisionSummary()", TEMPLATE)
+        self.assertIn("purchase_status=purchasable&sale_status=on_sale", TEMPLATE)
+
+    def test_mobile_filters_and_navigation_have_compact_controls(self):
+        self.assertIn('id="advanced-toggle"', TEMPLATE)
+        self.assertIn('id="advanced-filters"', TEMPLATE)
+        self.assertIn(".view-tabs{display:grid", TEMPLATE)
+        self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", TEMPLATE)
+
+    def test_dashboard_has_change_and_source_difference_filters(self):
+        self.assertIn('data-change-days="7"', TEMPLATE)
+        self.assertIn('data-change-kind="limit-down"', TEMPLATE)
+        self.assertIn('data-cross-kind="actionable"', TEMPLATE)
+        self.assertIn("filteredDashboardItems(key)", TEMPLATE)
+
     def test_detail_uses_native_button_and_expansion_state(self):
         self.assertIn("data-detail-button aria-expanded=", TEMPLATE)
+        self.assertIn('aria-label="查看 ${esc(i.code)} ${esc(i.name)} 详情"', TEMPLATE)
         self.assertIn("trigger.setAttribute('aria-controls'", TEMPLATE)
         self.assertNotIn('<tr class="data-row" tabindex="0"', TEMPLATE)
 
@@ -159,6 +183,12 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn(
             "class=\"limit-val ${etf_change_class(item.change_pct)}\"", TEMPLATE
         )
+
+    def test_etf_table_prioritizes_risk_and_folds_evidence(self):
+        self.assertIn("function etfEvidenceCell(item)", TEMPLATE)
+        self.assertIn('class="premium-risk-card"', TEMPLATE)
+        self.assertIn('<summary>行情与证据</summary>', TEMPLATE)
+        self.assertIn('<th>折溢价风险</th><th>状态与依据</th>', TEMPLATE)
 
     def test_data_state_is_not_presented_as_fund_quality(self):
         self.assertIn(">数据状态</th>", TEMPLATE)

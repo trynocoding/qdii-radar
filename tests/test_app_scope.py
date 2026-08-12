@@ -358,6 +358,25 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertIn("000005", [item["code"] for item in purchasable["items"]])
         self.assertEqual([item["code"] for item in not_sold["items"]], ["000005"])
 
+    def test_max_limit_only_returns_buyable_known_amounts_within_threshold(self):
+        self.add_fund("000006", "测试低限额(QDII)A")
+        self.add_fund("000007", "测试暂停(QDII)A")
+        save_observation(
+            "000006", "eastmoney", observation("限大额", 500, "500元"),
+        )
+        save_observation(
+            "000007", "eastmoney", observation("暂停申购", 0),
+        )
+        self.publish_qdii()
+
+        result = app.list_qdii(
+            q="", quick="", purchase_status="", sale_status="", limit_state="",
+            data_quality="", max_limit=1000, share_class="", sort="limit_asc",
+            limit=100, offset=0,
+        )
+
+        self.assertEqual([item["code"] for item in result["items"]], ["000006"])
+
     def test_stop_sale_requires_two_comparable_channel_observations(self):
         self.assertEqual(
             app._change_type("暂不销售", "开放申购", 0),
