@@ -134,10 +134,7 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('id="advanced-filters"', TEMPLATE)
         self.assertIn(".view-tabs{display:grid", TEMPLATE)
         self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", TEMPLATE)
-        self.assertIn(
-            '[data-decision-filter]:not([data-decision-filter="purchasable"])',
-            TEMPLATE,
-        )
+        self.assertIn(".quick-filters.decision-filters{display:none;}", TEMPLATE)
 
     def test_dashboard_has_change_and_source_difference_filters(self):
         self.assertIn('data-change-days="7"', TEMPLATE)

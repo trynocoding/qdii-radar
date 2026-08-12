@@ -302,8 +302,7 @@
     .advanced-filters select{width:100%;min-width:0;}
     input,select,button.btn,.advanced-toggle{height:44px;}
     .quick-filters.index-filters{display:none;}
-    .quick-filters.decision-filters{overflow:visible;flex-wrap:wrap;padding-bottom:0;}
-    .quick-filters.decision-filters [data-decision-filter]:not([data-decision-filter="purchasable"]){display:none;}
+    .quick-filters.decision-filters{display:none;}
     .quick-filter{min-height:40px;white-space:nowrap;}
     .results-meta{align-items:flex-start;flex-direction:column;gap:2px;}
     #list-table thead,#etf-table thead{display:none;}
@@ -740,6 +739,7 @@ function renderDetailChart(history){
 let decisionDashboard = null;
 let buyableCount = null;
 let highRiskEtfCount = null;
+const ACTIONABLE_COMPARISON_KINDS=new Set(['conflict','channel_difference','scope_uncertain']);
 function setDecisionValue(action, value){
   const el=document.querySelector(`[data-summary-action="${action}"] .value`);
   if(!el)return;
@@ -750,7 +750,7 @@ function renderDecisionSummary(){
   if(buyableCount!==null)setDecisionValue('purchasable',buyableCount);
   if(decisionDashboard){
     const recent=(decisionDashboard.recent_changes||[]).filter(item=>withinDays(item.collected_at,7));
-    const actionable=(decisionDashboard.cross_check||[]).filter(item=>['conflict','channel_difference','scope_uncertain'].includes(item.comparison_kind));
+    const actionable=(decisionDashboard.cross_check||[]).filter(item=>ACTIONABLE_COMPARISON_KINDS.has(item.comparison_kind));
     setDecisionValue('changes',recent.length);
     setDecisionValue('cross',actionable.length);
   }
@@ -924,7 +924,7 @@ function filteredDashboardItems(key){
     return dashboardData.cross.filter(item=>{
       if(dashboardFilters.crossKind==='all')return true;
       if(dashboardFilters.crossKind==='stale')return item.comparison_kind==='stale_source';
-      return ['conflict','channel_difference','scope_uncertain'].includes(item.comparison_kind);
+      return ACTIONABLE_COMPARISON_KINDS.has(item.comparison_kind);
     }).sort((a,b)=>(priority[a.comparison_kind]??9)-(priority[b.comparison_kind]??9));
   }
   return dashboardData[key];
