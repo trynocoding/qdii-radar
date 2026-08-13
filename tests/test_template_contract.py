@@ -235,10 +235,13 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('<th>折溢价风险</th><th>状态与依据</th>', TEMPLATE)
 
     def test_data_state_is_not_presented_as_fund_quality(self):
-        self.assertIn(">数据状态</th>", TEMPLATE)
-        self.assertIn('aria-label="数据状态"', TEMPLATE)
+        self.assertIn(">代销数据状态</th>", TEMPLATE)
+        self.assertIn('aria-label="代销数据状态"', TEMPLATE)
         self.assertIn("function dataStateTag(i)", TEMPLATE)
-        self.assertIn("数据状态”仅评价数据的时效、完整性和一致性", TEMPLATE)
+        self.assertIn("代销数据状态”只评价天天基金代销主源", TEMPLATE)
+        self.assertIn("此筛选只评价天天基金代销主源，不代表官方直销公告状态。", TEMPLATE)
+        self.assertIn("代销/官网实时观测冲突", TEMPLATE)
+        self.assertIn("代销数据较旧、异常或与官网实时观测冲突时", TEMPLATE)
         self.assertIn('class="data-state-ok"', TEMPLATE)
         self.assertNotIn(">质量</th>", TEMPLATE)
         self.assertNotIn("全部数据质量", TEMPLATE)

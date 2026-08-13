@@ -573,6 +573,33 @@ def _official_join(alias="gf"):
     )
 
 
+def _annotate_official_rule(item):
+    """为官方限额补充证据口径，避免把证据过旧误报为规则失效。"""
+    evidence_kind = (
+        "live_direct"
+        if item.get("evidence_type") == "official_observation"
+        else "announcement"
+    )
+    freshness = item.get("freshness") or "missing"
+    if evidence_kind == "live_direct":
+        rule_status = (
+            "current_observation" if freshness == "fresh"
+            else "observation_unverified"
+        )
+    else:
+        rule_status = (
+            "announcement_current" if freshness == "fresh"
+            else "announcement_unverified"
+        )
+    item.update({
+        "evidence_kind": evidence_kind,
+        "evidence_observed_at": item.get("observed_at"),
+        "verification_status": freshness,
+        "rule_status": rule_status,
+    })
+    return item
+
+
 def _official_rules_for_codes(conn, codes):
     """返回基金代码 -> 当前官网/API/公告规则列表，保留渠道和证据口径。"""
     result = {code: [] for code in codes}
@@ -610,6 +637,7 @@ def _official_rules_for_codes(conn, codes):
                 item["source"], item.get("observed_at"), domain="qdii"
             ),
         })
+        _annotate_official_rule(item)
         result[item["fund_code"]].append(item)
 
     today = datetime.now(BJT).date().isoformat()
@@ -646,6 +674,7 @@ def _official_rules_for_codes(conn, codes):
         item["freshness"] = source_freshness(
             item["source"], item.get("observed_at"), domain="qdii"
         )
+        _annotate_official_rule(item)
         item.pop("announcement_id", None)
         result[item["fund_code"]].append(item)
 
@@ -688,7 +717,7 @@ def _comparison_note(em_status, em_limit, official_status, official_limit,
     if not em_status or not official_status:
         return "仅单一来源", "neutral"
     if official_freshness == "stale":
-        return "官网数据已过期，待刷新", "stale_source"
+        return "官方证据较旧，当前渠道待复核", "stale_source"
 
     if em_status == "暂不销售":
         if official_channel == "all_channels":
@@ -1639,8 +1668,13 @@ def dashboard():
             "official_limit": official.get("daily_limit_yuan"),
             "official_limit_raw": official.get("daily_limit_raw"),
             "official_effective_at": official.get("effective_at"),
+            "official_announced_at": official.get("announced_at"),
             "official_observed_at": official.get("observed_at"),
             "official_freshness": official.get("freshness"),
+            "official_evidence_type": official.get("evidence_type"),
+            "official_evidence_kind": official.get("evidence_kind"),
+            "official_verification_status": official.get("verification_status"),
+            "official_rule_status": official.get("rule_status"),
             "official_evidence_url": official.get("evidence_url"),
         })
         d["comparison_note"], d["comparison_kind"] = _comparison_note(

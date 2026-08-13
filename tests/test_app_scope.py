@@ -318,6 +318,28 @@ class TestAppScope(TemporaryDatabaseCase):
         self.assertEqual(official["comparison_kind"], "stale_source")
         self.assertNotIn("conflict", item["quality_flags"])
 
+    def test_official_rule_exposes_evidence_kind_and_verification_status(self):
+        live = app._annotate_official_rule({
+            "evidence_type": "official_observation",
+            "observed_at": "2026-08-13T12:45:00+08:00",
+            "freshness": "fresh",
+        })
+        self.assertEqual(live["evidence_kind"], "live_direct")
+        self.assertEqual(live["verification_status"], "fresh")
+        self.assertEqual(live["rule_status"], "current_observation")
+        self.assertEqual(live["evidence_observed_at"], live["observed_at"])
+
+        announcement = app._annotate_official_rule({
+            "evidence_type": "announcement",
+            "effective_at": "2026-06-04",
+            "announced_at": "2026-06-03",
+            "observed_at": "2026-08-10T13:57:36+08:00",
+            "freshness": "stale",
+        })
+        self.assertEqual(announcement["evidence_kind"], "announcement")
+        self.assertEqual(announcement["verification_status"], "stale")
+        self.assertEqual(announcement["rule_status"], "announcement_unverified")
+
     def test_announcement_rule_is_returned_without_overwriting_anchor(self):
         observed_at = datetime.now().isoformat(timespec="seconds")
         with db.get_conn() as conn:
