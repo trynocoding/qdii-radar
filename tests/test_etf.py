@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app
 import db
@@ -163,6 +163,17 @@ class TestEtfApi(TemporaryDatabaseCase):
         _save_quotes(rows, now=datetime.now(BJT))
         self.publish_etf()
 
+    def set_current_quote_time(self, value):
+        """Align published quote freshness with a test's frozen market clock."""
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE etf_quotes SET quote_at=?,is_stale=0,"
+                "price_at=CASE WHEN price IS NULL THEN NULL ELSE ? END,"
+                "iopv_at=CASE WHEN iopv IS NULL THEN NULL ELSE ? END",
+                (value, value, value),
+            )
+        self.publish_etf()
+
     def test_list_filters_sorts_and_paginates(self):
         result = app.list_etfs(
             q="纳指", exchange="SSE", tracking_target="纳斯达克100指数",
@@ -244,6 +255,7 @@ class TestEtfApi(TemporaryDatabaseCase):
     @patch("app._now")
     def test_list_uses_one_market_session_for_both_exchanges(self, now):
         now.return_value = datetime(2026, 8, 10, 12, 0, tzinfo=BJT)
+        self.set_current_quote_time("2026-08-10T11:59:30+08:00")
         result = app.list_etfs(limit=100, offset=0)
         by_code = {item["code"]: item for item in result["items"]}
         self.assertEqual(by_code["513100"]["market_session"], "lunch_break")
@@ -259,6 +271,7 @@ class TestEtfApi(TemporaryDatabaseCase):
             datetime(2026, 8, 10, 11, 30, 0, tzinfo=BJT),
             datetime(2026, 8, 10, 11, 30, 1, tzinfo=BJT),
         ]
+        self.set_current_quote_time("2026-08-10T11:29:30+08:00")
         sessions = {
             item["market_session"]
             for item in app.list_etfs(limit=100, offset=0)["items"]
@@ -320,6 +333,64 @@ class TestEtfApi(TemporaryDatabaseCase):
         item = app.list_etfs(q="513100", limit=20, offset=0)["items"][0]
         self.assertEqual(item["freshness"], "stale")
         self.assertIsNone(item["premium_pct"])
+
+    def test_incomplete_quote_does_not_destroy_last_complete_premium_snapshot(self):
+        complete = parse_sse_quotes(fixture("sse_etf_quotes.json"))[0]
+        complete["quote_at"] = "2026-08-10T15:00:00+08:00"
+        complete["price_at"] = complete["quote_at"]
+        complete["iopv_at"] = complete["quote_at"]
+        _save_quotes(
+            [complete], now=datetime(2026, 8, 10, 15, 0, tzinfo=BJT),
+        )
+
+        incomplete = {
+            **complete,
+            "price": 2.10,
+            "iopv": None,
+            "premium_pct": None,
+            "quote_at": "2026-08-10T15:30:00+08:00",
+            "price_at": "2026-08-10T15:30:00+08:00",
+            "iopv_at": None,
+        }
+        _save_quotes(
+            [incomplete], now=datetime(2026, 8, 10, 15, 30, tzinfo=BJT),
+        )
+
+        with db.get_conn() as conn:
+            current = conn.execute(
+                "SELECT price,iopv,premium_pct,quote_at,is_stale "
+                "FROM etf_quotes WHERE code='513100'"
+            ).fetchone()
+            daily = conn.execute(
+                "SELECT close_price,iopv,premium_pct,quote_at "
+                "FROM etf_daily WHERE code='513100' AND trade_date='2026-08-10'"
+            ).fetchone()
+        self.assertEqual(current["price"], complete["price"])
+        self.assertEqual(current["iopv"], complete["iopv"])
+        self.assertEqual(current["premium_pct"], complete["premium_pct"])
+        self.assertEqual(current["quote_at"], complete["quote_at"])
+        self.assertEqual(current["is_stale"], 1)
+        self.assertEqual(daily["close_price"], complete["price"])
+        self.assertEqual(daily["iopv"], complete["iopv"])
+        self.assertEqual(daily["premium_pct"], complete["premium_pct"])
+        self.assertEqual(daily["quote_at"], complete["quote_at"])
+
+    def test_incomplete_quote_is_reported_as_no_data(self):
+        szse = fixture("szse_etf_quote.json")
+        szse["data"]["picupdata"] = []
+        responses = [
+            Mock(json=lambda: fixture("sse_etf_quotes.json")),
+            Mock(json=lambda: szse),
+        ]
+        with patch("collectors.etf.http_get", side_effect=responses):
+            result = collect_etf_quotes(limit=2)
+        self.assertEqual(result, (1, 1, 0))
+        with db.get_conn() as conn:
+            row = conn.execute(
+                "SELECT premium_pct,is_stale FROM etf_quotes WHERE code='159605'"
+            ).fetchone()
+        self.assertIsNotNone(row["premium_pct"])
+        self.assertEqual(row["is_stale"], 1)
 
 
 class TestEtfTemplate(TemporaryDatabaseCase):

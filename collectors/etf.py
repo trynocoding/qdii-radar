@@ -438,8 +438,27 @@ def _active_codes(exchange):
     return [row[0] for row in rows]
 
 
+def _has_complete_premium_snapshot(row):
+    """价格和 IOPV 必须来自可配对的同一行情快照。"""
+    return (
+        row.get("price") is not None
+        and row.get("iopv") is not None
+        and row.get("premium_pct") is not None
+        and bool(row.get("price_at"))
+        and bool(row.get("iopv_at"))
+    )
+
+
 def _save_quotes(rows, *, now=None):
     saved_at = (now or datetime.now(BJT)).isoformat(timespec="seconds")
+    prepared = [
+        {
+            **row,
+            "updated_at": saved_at,
+            "_premium_complete": int(_has_complete_premium_snapshot(row)),
+        }
+        for row in rows if row.get("quote_at")
+    ]
     with get_conn() as conn:
         conn.executemany(
             "INSERT INTO etf_quotes(code,exchange,source,price,previous_close,change_pct,"
@@ -450,13 +469,31 @@ def _save_quotes(rows, *, now=None):
             ":iopv_origin,:premium_pct,:security_status,:raw_phase_code,:quote_at,:price_at,"
             ":iopv_at,0,:updated_at) "
             "ON CONFLICT(code) DO UPDATE SET exchange=excluded.exchange,source=excluded.source,"
-            "price=excluded.price,previous_close=excluded.previous_close,change_pct=excluded.change_pct,"
-            "amount=excluded.amount,iopv=excluded.iopv,iopv_origin=excluded.iopv_origin,"
-            "premium_pct=excluded.premium_pct,"
+            "price=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.price ELSE etf_quotes.price END,"
+            "previous_close=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.previous_close ELSE etf_quotes.previous_close END,"
+            "change_pct=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.change_pct ELSE etf_quotes.change_pct END,"
+            "amount=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.amount ELSE etf_quotes.amount END,"
+            "iopv=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.iopv ELSE etf_quotes.iopv END,"
+            "iopv_origin=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.iopv_origin ELSE etf_quotes.iopv_origin END,"
+            "premium_pct=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.premium_pct ELSE etf_quotes.premium_pct END,"
             "security_status=excluded.security_status,raw_phase_code=excluded.raw_phase_code,"
-            "quote_at=excluded.quote_at,price_at=excluded.price_at,"
-            "iopv_at=excluded.iopv_at,is_stale=0,updated_at=excluded.updated_at",
-            [{**row, "updated_at": saved_at} for row in rows if row.get("quote_at")],
+            "quote_at=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.quote_at ELSE etf_quotes.quote_at END,"
+            "price_at=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.price_at ELSE etf_quotes.price_at END,"
+            "iopv_at=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.iopv_at ELSE etf_quotes.iopv_at END,"
+            "is_stale=CASE WHEN :_premium_complete THEN 0 "
+            "WHEN etf_quotes.premium_pct IS NOT NULL THEN 1 ELSE 0 END,"
+            "updated_at=excluded.updated_at",
+            prepared,
         )
         for row in rows:
             quote_at = row.get("quote_at")
@@ -469,7 +506,8 @@ def _save_quotes(rows, *, now=None):
                     "INSERT INTO etf_daily(code,trade_date,source,close_price,iopv,premium_pct,amount,quote_at) "
                     "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(code,trade_date) DO UPDATE SET "
                     "source=excluded.source,close_price=excluded.close_price,iopv=excluded.iopv,"
-                    "premium_pct=excluded.premium_pct,amount=excluded.amount,quote_at=excluded.quote_at",
+                    "premium_pct=excluded.premium_pct,amount=excluded.amount,quote_at=excluded.quote_at "
+                    "WHERE excluded.premium_pct IS NOT NULL OR etf_daily.premium_pct IS NULL",
                     (row["code"], quote_dt.date().isoformat(), row["source"], row["price"],
                      row["iopv"], row["premium_pct"], row["amount"], quote_at),
                 )
@@ -507,7 +545,9 @@ def collect_etf_quotes(limit=None):
             rows = parse_sse_quotes(response.json(), set(sse_codes))
             found = {row["code"] for row in rows}
             _save_quotes(rows)
-            success += len(rows)
+            complete = sum(_has_complete_premium_snapshot(row) for row in rows)
+            success += complete
+            no_data += len(rows) - complete
             missing = [code for code in sse_codes if code not in found]
             _mark_stale(missing)
             no_data += len(missing)
@@ -520,7 +560,10 @@ def collect_etf_quotes(limit=None):
         row = parse_szse_quote(response.json()) if response is not None else None
         if row and row.get("quote_at"):
             _save_quotes([row])
-            success += 1
+            if _has_complete_premium_snapshot(row):
+                success += 1
+            else:
+                no_data += 1
         else:
             _mark_stale([code])
             fail += 1

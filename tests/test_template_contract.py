@@ -14,6 +14,9 @@ PRIVACY_TEMPLATE = (
 ANNOUNCEMENTS_TEMPLATE = (
     Path(__file__).resolve().parent.parent / "templates" / "announcements.html"
 ).read_text(encoding="utf-8")
+TARGET_TEMPLATE = (
+    Path(__file__).resolve().parent.parent / "templates" / "target.html"
+).read_text(encoding="utf-8")
 
 
 class TestSearchTemplateContract(unittest.TestCase):
@@ -107,12 +110,47 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("fetch('/api/bootstrap')", TEMPLATE)
         self.assertIn("loadStats(r.stats)", TEMPLATE)
         self.assertIn("loadDashboard(r.dashboard)", TEMPLATE)
-        self.assertIn(
-            "Promise.allSettled([loadStats(), loadDashboard(), search(), "
-            "loadDecisionSummaryCounts()])",
-            TEMPLATE,
-        )
+        self.assertIn("Promise.allSettled([loadStats(),loadDashboard()", TEMPLATE)
+        self.assertIn("search(currentSearchPage)", TEMPLATE)
         self.assertNotIn("loadTrends(r.trends)", TEMPLATE)
+
+    def test_desktop_data_health_and_recovery_are_explicit(self):
+        self.assertIn('id="data-health"', TEMPLATE)
+        self.assertIn('id="request-status"', TEMPLATE)
+        self.assertIn("主列表数据已过期", TEMPLATE)
+        self.assertIn("当前仍显示上次成功获取的数据", TEMPLATE)
+        self.assertIn("setInterval(()=>{", TEMPLATE)
+        self.assertIn("},60_000);", TEMPLATE)
+
+    def test_source_difference_language_separates_conflict_and_uncertainty(self):
+        self.assertIn("需要人工核对的来源差异", TEMPLATE)
+        self.assertIn("明确交易冲突", TEMPLATE)
+        self.assertIn("渠道口径待确认", TEMPLATE)
+        self.assertNotIn("交易判断差异 <b>", TEMPLATE)
+
+    def test_desktop_view_state_is_addressable_and_tabs_support_keyboard(self):
+        self.assertIn("function syncUrlState(mode='replace')", TEMPLATE)
+        self.assertIn("history.pushState", TEMPLATE)
+        self.assertIn("history.replaceState", TEMPLATE)
+        self.assertIn("window.addEventListener('popstate'", TEMPLATE)
+        self.assertIn("'ArrowLeft','ArrowRight','Home','End'", TEMPLATE)
+        self.assertIn("item.tabIndex=selected?0:-1", TEMPLATE)
+
+    def test_etf_rows_expose_quote_time_without_expanding_evidence(self):
+        self.assertIn("· 行情 ${timeHtml(item.quote_at)}", TEMPLATE)
+
+    def test_color_tokens_keep_links_and_primary_actions_distinct(self):
+        self.assertIn("--primary-solid:", TEMPLATE)
+        self.assertIn("background:var(--primary-solid)", TEMPLATE)
+        self.assertIn(".target-link{color:var(--primary)", TEMPLATE)
+
+    def test_target_page_translates_internal_quality_states(self):
+        for label in (
+                "数据有效", "数据已过期", "缺少 IOPV",
+                "行情时间不一致", "折溢价数据可靠"):
+            self.assertIn(label, TARGET_TEMPLATE)
+        self.assertIn("premiumQualityLabel(item.premium_quality)", TARGET_TEMPLATE)
+        self.assertIn("freshnessLabel(item.freshness)", TARGET_TEMPLATE)
 
     def test_homepage_is_search_first_and_has_trust_contract(self):
         self.assertLess(TEMPLATE.index('id="view-quota"'), TEMPLATE.index('id="stats"'))
