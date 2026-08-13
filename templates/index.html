@@ -141,9 +141,8 @@
   .panel{margin-bottom:18px;padding:20px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);}
   .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);}
   .filter-primary,.advanced-filters,.filter-actions{display:flex;align-items:center;gap:8px;}
-  .filter-primary{flex:2 1 500px;}
-  .advanced-filters{flex:3 1 560px;}
-  .filter-hint{flex:1 0 100%;margin-top:-2px;color:var(--text-faint);font-size:11px;line-height:1.35;}
+  .filter-primary{flex:2 1 500px;min-width:0;flex-wrap:wrap;}
+  .advanced-filters{flex:3 1 560px;min-width:0;flex-wrap:wrap;}
   .filter-actions{flex:0 0 auto;}
   .filter-primary input{flex:2 1 245px;}
   .filter-primary select,.advanced-filters select{flex:1 1 132px;}
@@ -310,7 +309,6 @@
     .advanced-filters{display:none;grid-template-columns:1fr 1fr;width:100%;flex-basis:100%;}
     .advanced-filters.open{display:grid;}
     .advanced-filters select{width:100%;min-width:0;}
-    .filter-hint{grid-column:1/-1;}
     input,select,button.btn,.advanced-toggle{height:44px;}
     .quick-filters.index-filters{display:none;}
     .quick-filters.decision-filters{display:none;}
@@ -425,7 +423,6 @@
       <select id="max_limit" aria-label="最高单日限额">
         <option value="">不限最高额度</option><option value="100">限额 ≤ 100元</option><option value="1000">限额 ≤ 1,000元</option><option value="10000">限额 ≤ 1万元</option><option value="100000">限额 ≤ 10万元</option>
       </select>
-      <div class="filter-hint" id="data-quality-hint">此筛选只评价天天基金代销主源，不代表官方直销公告状态。</div>
     </div>
     <div class="filter-actions"><button type="button" class="btn secondary" id="clear-filters">清除筛选</button></div>
   </div>

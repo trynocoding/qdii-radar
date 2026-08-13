@@ -170,6 +170,7 @@ class TestSearchTemplateContract(unittest.TestCase):
     def test_mobile_filters_and_navigation_have_compact_controls(self):
         self.assertIn('id="advanced-toggle"', TEMPLATE)
         self.assertIn('id="advanced-filters"', TEMPLATE)
+        self.assertIn(".advanced-filters{flex:3 1 560px;min-width:0;flex-wrap:wrap;}", TEMPLATE)
         self.assertIn(".view-tabs{display:grid", TEMPLATE)
         self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", TEMPLATE)
         self.assertIn(".quick-filters.decision-filters{display:none;}", TEMPLATE)
@@ -239,7 +240,8 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn('aria-label="代销数据状态"', TEMPLATE)
         self.assertIn("function dataStateTag(i)", TEMPLATE)
         self.assertIn("代销数据状态”只评价天天基金代销主源", TEMPLATE)
-        self.assertIn("此筛选只评价天天基金代销主源，不代表官方直销公告状态。", TEMPLATE)
+        self.assertNotIn("此筛选只评价天天基金代销主源，不代表官方直销公告状态。", TEMPLATE)
+        self.assertNotIn('class="filter-hint"', TEMPLATE)
         self.assertIn("代销/官网实时观测冲突", TEMPLATE)
         self.assertIn("代销数据较旧、异常或与官网实时观测冲突时", TEMPLATE)
         self.assertIn('class="data-state-ok"', TEMPLATE)
