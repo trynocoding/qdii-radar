@@ -1,0 +1,141 @@
+name: 采集 QDII 数据并发布 GitHub Pages
+
+on:
+  schedule:
+    # UTC。北京时间工作日 08:23 采集清单和公告。
+    - cron: "23 0 * * 1-5"
+    # 北京时间 10:07–15:07 更新场外额度。
+    - cron: "7 2-7 * * 1-5"
+    # 北京时间 11:00 和 14:00 采集场内 ETF 行情。
+    - cron: "0 3,6 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "refresh 更新清单、公告和额度（竞价时段也采集行情），publish 仅发布已有快照"
+        type: choice
+        default: refresh
+        options: [refresh, publish]
+
+concurrency:
+  group: qdii-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ANALYTICS_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+
+      - name: 恢复上次采集状态
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_STATE_KEY: ${{ secrets.PAGES_STATE_KEY }}
+        run: |
+          : "${PAGES_STATE_KEY:?请配置仓库 Actions secret PAGES_STATE_KEY}"
+          QDII_DATA_DIR="$RUNNER_TEMP/qdii-state"
+          mkdir -p "$QDII_DATA_DIR"
+          echo "QDII_DATA_DIR=$QDII_DATA_DIR" >> "$GITHUB_ENV"
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=qdii-pages-state&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false and
+              .workflow_run.head_branch == "main" and
+              .workflow_run.head_repository_id == .workflow_run.repository_id)]
+              | max_by(.id) | .workflow_run.id // empty')
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name qdii-pages-state --dir "$RUNNER_TEMP/qdii-restore"
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PAGES_STATE_KEY \
+              -in "$RUNNER_TEMP/qdii-restore/qdii.db.enc" -out "$QDII_DATA_DIR/qdii-radar.db"
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 运行采集
+        if: inputs.mode != 'publish'
+        env:
+          MODE: ${{ inputs.mode }}
+          SCHEDULE: ${{ github.event.schedule }}
+          RESTORED: ${{ steps.state.outputs.restored }}
+        run: |
+          python db.py
+          if [ "$SCHEDULE" = "0 3,6 * * 1-5" ]; then
+            if [ "$RESTORED" != "true" ]; then
+              python scheduler.py etfmeta
+            fi
+            python scheduler.py etfquotes
+          fi
+          if [ "$SCHEDULE" = "23 0 * * 1-5" ] || [ "$MODE" = "refresh" ]; then
+            python scheduler.py fundlist
+            python scheduler.py etfmeta
+            python scheduler.py etfannouncements
+            python scheduler.py announcements
+            python scheduler.py officialrules
+            python scheduler.py maintenance
+          fi
+          if [ "$SCHEDULE" = "7 2-7 * * 1-5" ] || [ "$MODE" = "refresh" ]; then
+            if [ "$RESTORED" != "true" ] && [ "$MODE" != "refresh" ]; then
+              python scheduler.py fundlist
+            fi
+            python scheduler.py quota
+            python scheduler.py gfquota
+            python scheduler.py boseraquota
+            python scheduler.py efundsquota
+          fi
+          if [ "$MODE" = "refresh" ]; then
+            python -c 'from scheduler import job_etf_quotes; job_etf_quotes()'
+          fi
+
+      - name: 导出静态站点
+        run: python scripts/export_pages.py
+
+      - name: 加密采集状态
+        if: inputs.mode != 'publish'
+        env:
+          PAGES_STATE_KEY: ${{ secrets.PAGES_STATE_KEY }}
+        run: |
+          python scripts/backup_db.py --output-dir "$RUNNER_TEMP/qdii-backup"
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:PAGES_STATE_KEY \
+            -in "$RUNNER_TEMP"/qdii-backup/*.db -out "$RUNNER_TEMP/qdii.db.enc"
+
+      - name: 保存采集状态
+        if: inputs.mode != 'publish'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qdii-pages-state
+          path: ${{ runner.temp }}/qdii.db.enc
+          if-no-files-found: error
+          overwrite: true
+
+      - name: 打包静态站点
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 发布到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

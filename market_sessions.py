@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 
 BJT = ZoneInfo("Asia/Shanghai")
+ETF_QUOTE_HOURS = (11, 14)
 
 
 def _as_bjt(value):

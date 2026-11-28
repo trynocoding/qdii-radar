@@ -53,6 +53,25 @@ QDII_DOCS=1 .venv/bin/python app.py
 | `python scheduler.py maintenance` | 清理过期变化历史与运行日志 |
 | `python scheduler.py serve` | 启动定时调度器 |
 
+场内 ETF 行情默认在工作日北京时间 **11:00 和 14:00** 各采集一次。
+
+## GitHub Actions 与 Pages
+
+`.github/workflows/pages.yml` 在工作日 08:23 更新清单和公告，10:07–15:07 每小时更新场外额度，并在 11:00 和 14:00 采集 ETF 行情（均为北京时间）。Actions 的定时启动可能延后，页面会显示实际快照及行情观测时间。数据源无法采集时，沿用现有采集器的失败处理和过期标记。
+
+1. 在仓库 **Settings → Secrets and variables → Actions** 配置 `PAGES_STATE_KEY`，使用随机生成的长密钥。
+2. 在 **Settings → Pages** 将 Source 设为 **GitHub Actions**。
+3. 首次运行 `采集 QDII 数据并发布 GitHub Pages` 的 `refresh`。之后也可用 `publish` 仅部署已有快照。
+
+工作流从上一次加密的 Actions artifact 恢复 SQLite，以保留额度变化历史。密钥需要跨运行保持一致。首次运行或历史 artifact 已过期时会从空库开始。Pages 部署目录只包含静态界面和公开查询数据。现有 Docker/systemd 部署仍可用。
+
+用本地采集数据库预览静态版时，先导出到空目录，然后启动静态文件服务器。
+
+```bash
+python scripts/export_pages.py --output site
+python -m http.server 8000 --directory site
+```
+
 ## 数据与架构
 
 - `tracking_targets` 保存场内外共用的标准跟踪标的及别名；`funds` 保存产品范围、交易模式、标准标的关联和清单活跃状态。

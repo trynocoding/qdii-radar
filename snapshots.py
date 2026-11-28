@@ -9,6 +9,7 @@ from config import (
     SOURCE_BOSERA, SOURCE_EASTMONEY, SOURCE_EFUNDS, SOURCE_GUANGFA,
     STALE_THRESHOLD_MINUTES,
 )
+from market_sessions import ETF_QUOTE_HOURS
 
 
 BJT = ZoneInfo("Asia/Shanghai")
@@ -236,21 +237,15 @@ def source_freshness(source, observed_at, *, domain="qdii", now=None,
         ).replace(hour=8, minute=55)
         cutoff = expected - timedelta(hours=12)
         return "stale" if observed < cutoff else "fresh"
-    # ETF 行情发布频率为 5 分钟；停盘期间允许最近交易日收盘快照。
+    # 盘中快照在下一个预定采集时点前仍有效。
+    morning, afternoon = ETF_QUOTE_HOURS
     day = current.date()
-    if day.weekday() >= 5 or (current.hour, current.minute) < (9, 30):
+    hour = afternoon
+    if day.weekday() >= 5 or current.hour < morning:
         day = _previous_weekday(day)
-        expected = datetime.combine(day, datetime.min.time(), BJT).replace(hour=15)
-    elif (current.hour, current.minute) <= (11, 30):
-        minute = current.minute - current.minute % 5
-        expected = current.replace(minute=minute, second=0, microsecond=0)
-    elif (current.hour, current.minute) < (13, 0):
-        expected = current.replace(hour=11, minute=30, second=0, microsecond=0)
-    elif (current.hour, current.minute) <= (15, 0):
-        minute = current.minute - current.minute % 5
-        expected = current.replace(minute=minute, second=0, microsecond=0)
-    else:
-        expected = current.replace(hour=15, minute=0, second=0, microsecond=0)
+    elif current.hour < afternoon:
+        hour = morning
+    expected = datetime.combine(day, datetime.min.time(), BJT).replace(hour=hour)
     return "stale" if observed < expected - timedelta(minutes=15) else "fresh"
 
 
