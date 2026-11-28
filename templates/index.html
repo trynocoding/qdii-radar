@@ -869,7 +869,12 @@ async function loadDecisionSummaryCounts(){
     fetchJson('/api/etfs?sort=premium_risk_desc&limit=100&offset=0')
   ]);
   if(buyable.status==='fulfilled')buyableCount=buyable.value.total_count;
-  if(etfs.status==='fulfilled')highRiskEtfCount=(etfs.value.items||[]).filter(item=>['critical','high'].includes(item.premium_risk_level)).length;
+  if(etfs.status==='fulfilled'){
+    const reliable=(etfs.value.items||[]).filter(item=>item.premium_reliable);
+    highRiskEtfCount=reliable.length
+      ? reliable.filter(item=>['critical','high'].includes(item.premium_risk_level)).length
+      : '—';
+  }
   if(buyable.status==='rejected'||etfs.status==='rejected'){
     reportRequestFailure('summary','部分决策摘要更新失败，当前数值可能不是最新。',()=>loadDecisionSummaryCounts());
   }else{
