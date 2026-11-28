@@ -63,7 +63,7 @@ QDII_DOCS=1 .venv/bin/python app.py
 2. 在 **Settings → Pages** 将 Source 设为 **GitHub Actions**。
 3. 首次运行 `采集 QDII 数据并发布 GitHub Pages` 的 `refresh`。之后也可用 `publish` 仅部署已有快照。
 
-工作流从上一次加密的 Actions artifact 恢复 SQLite，以保留额度变化历史。密钥需要跨运行保持一致。首次运行或历史 artifact 已过期时会从空库开始。Pages 部署目录只包含静态界面和公开查询数据。现有 Docker/systemd 部署仍可用。
+工作流从上一次压缩加密的 Actions artifact 恢复 SQLite，以保留额度变化历史。每份 artifact 保留 14 天，密钥需要跨运行保持一致。首次运行或历史 artifact 已过期时会从空库开始。Pages 部署目录只包含静态界面和公开查询数据。现有 Docker/systemd 部署仍可用。
 
 用本地采集数据库预览静态版时，先导出到空目录，然后启动静态文件服务器。
 

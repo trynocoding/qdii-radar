@@ -23,6 +23,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
@@ -61,7 +65,8 @@ jobs:
           if [ -n "$run_id" ]; then
             gh run download "$run_id" --name qdii-pages-state --dir "$RUNNER_TEMP/qdii-restore"
             openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PAGES_STATE_KEY \
-              -in "$RUNNER_TEMP/qdii-restore/qdii.db.enc" -out "$QDII_DATA_DIR/qdii-radar.db"
+              -in "$RUNNER_TEMP/qdii-restore/qdii.db.enc" \
+              | gzip -cdf > "$QDII_DATA_DIR/qdii-radar.db"
             echo "restored=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -109,8 +114,9 @@ jobs:
           PAGES_STATE_KEY: ${{ secrets.PAGES_STATE_KEY }}
         run: |
           python scripts/backup_db.py --output-dir "$RUNNER_TEMP/qdii-backup"
-          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:PAGES_STATE_KEY \
-            -in "$RUNNER_TEMP"/qdii-backup/*.db -out "$RUNNER_TEMP/qdii.db.enc"
+          gzip -c "$RUNNER_TEMP"/qdii-backup/*.db \
+            | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass env:PAGES_STATE_KEY \
+              -out "$RUNNER_TEMP/qdii.db.enc"
 
       - name: 保存采集状态
         if: inputs.mode != 'publish'
@@ -119,6 +125,8 @@ jobs:
           name: qdii-pages-state
           path: ${{ runner.temp }}/qdii.db.enc
           if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
           overwrite: true
 
       - name: 打包静态站点
