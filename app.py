@@ -415,6 +415,15 @@ def _csp(nonce):
     )
 
 
+def read_page_template(name):
+    with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as file:
+        return file.read().replace("/* Shared theme */", _THEME_CSS)
+
+
+with open(os.path.join(BASE_DIR, "templates", "theme.css"), encoding="utf-8") as _theme_file:
+    _THEME_CSS = _theme_file.read()
+
+
 def _load_html_templates():
     templates = {}
     for name in (
@@ -424,10 +433,9 @@ def _load_html_templates():
         "privacy.html",
         "announcements.html",
     ):
-        with open(os.path.join(BASE_DIR, "templates", name), encoding="utf-8") as f:
-            templates[name] = re.sub(
-                r"<script\b", '<script nonce="__CSP_NONCE__"', f.read()
-            )
+        templates[name] = re.sub(
+            r"<script\b", '<script nonce="__CSP_NONCE__"', read_page_template(name)
+        )
     return templates
 
 

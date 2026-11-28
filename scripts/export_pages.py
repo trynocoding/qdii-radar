@@ -50,7 +50,7 @@ def public_etf_links(result):
 
 
 def html_page(destination, template, prefix, stamp, *, target=None):
-    html = (ROOT / "templates" / template).read_text(encoding="utf-8")
+    html = queries.read_page_template(template)
     html = re.sub(r'<link rel="canonical"[^>]+>\n', "", html)
     html = html.replace('href="/"', f'href="{prefix or "./"}"')
     banner = (

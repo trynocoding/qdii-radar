@@ -140,7 +140,7 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn("· 行情 ${timeHtml(item.quote_at)}", TEMPLATE)
 
     def test_color_tokens_keep_links_and_primary_actions_distinct(self):
-        self.assertIn("--primary-solid:", TEMPLATE)
+        self.assertIn("/* Shared theme */", TEMPLATE)
         self.assertIn("background:var(--primary-solid)", TEMPLATE)
         self.assertIn(".target-link{color:var(--primary)", TEMPLATE)
 

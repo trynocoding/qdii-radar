@@ -24,6 +24,8 @@ class TestPagesExport(TemporaryDatabaseCase):
         self.assertIn('href="announcements/"', home)
         self.assertIn('src="static-api.js"', home)
         self.assertIn('<time class="snapshot-stamp"', home)
+        self.assertIn("--font-ui: system-ui", home)
+        self.assertIn('id="theme-toggle" aria-pressed=', home)
         self.assertIn("Content-Security-Policy", home)
         self.assertNotIn("/api/analytics", home)
         self.assertNotIn("setInterval", home)
@@ -32,6 +34,7 @@ class TestPagesExport(TemporaryDatabaseCase):
         self.assertIn('href="../../"', target)
         self.assertIn('src="../../static-api.js"', target)
         self.assertIn('const slug="nasdaq-100"', target)
+        self.assertIn("--font-ui: system-ui", target)
         self.assertFalse(list(output.rglob("*.db")))
 
     def test_empty_database_does_not_replace_deployment(self):
