@@ -23,6 +23,7 @@ class TestPagesExport(TemporaryDatabaseCase):
         home = (output / "index.html").read_text(encoding="utf-8")
         self.assertIn('href="announcements/"', home)
         self.assertIn('src="static-api.js"', home)
+        self.assertIn('<time class="snapshot-stamp"', home)
         self.assertIn("Content-Security-Policy", home)
         self.assertNotIn("/api/analytics", home)
         self.assertNotIn("setInterval", home)

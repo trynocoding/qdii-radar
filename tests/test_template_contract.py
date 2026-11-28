@@ -170,9 +170,10 @@ class TestSearchTemplateContract(unittest.TestCase):
     def test_mobile_filters_and_navigation_have_compact_controls(self):
         self.assertIn('id="advanced-toggle"', TEMPLATE)
         self.assertIn('id="advanced-filters"', TEMPLATE)
-        self.assertIn(".advanced-filters{flex:3 1 560px;min-width:0;flex-wrap:wrap;}", TEMPLATE)
+        self.assertIn(".advanced-filters{display:none;", TEMPLATE)
+        self.assertIn(".advanced-filters.open{display:grid;}", TEMPLATE)
         self.assertIn(".view-tabs{display:grid", TEMPLATE)
-        self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", TEMPLATE)
+        self.assertIn("grid-template-columns:repeat(6,minmax(0,1fr))", TEMPLATE)
         self.assertIn(".quick-filters.decision-filters{display:none;}", TEMPLATE)
 
     def test_dashboard_has_change_and_source_difference_filters(self):
@@ -226,14 +227,16 @@ class TestSearchTemplateContract(unittest.TestCase):
         self.assertIn(".etf-change-up{color:var(--red)", TEMPLATE)
         self.assertIn(".etf-change-down{color:var(--green)", TEMPLATE)
         self.assertIn(
-            "class=\"limit-val ${etf_change_class(item.change_pct)}\"", TEMPLATE
+            "class=\"list-metric ${etf_change_class(item.change_pct)}\"", TEMPLATE
         )
 
     def test_etf_table_prioritizes_risk_and_folds_evidence(self):
         self.assertIn("function etfEvidenceCell(item)", TEMPLATE)
         self.assertIn('class="premium-risk-card"', TEMPLATE)
         self.assertIn('<summary>行情与证据</summary>', TEMPLATE)
-        self.assertIn('<th>折溢价风险</th><th>状态与依据</th>', TEMPLATE)
+        self.assertIn('<th class="list-metric">折溢价风险</th><th>状态与依据</th>', TEMPLATE)
+        self.assertIn('#etf-table[data-quotes="missing"]', TEMPLATE)
+        self.assertIn('id="etf-quote-status"', TEMPLATE)
 
     def test_data_state_is_not_presented_as_fund_quality(self):
         self.assertIn(">代销数据状态</th>", TEMPLATE)

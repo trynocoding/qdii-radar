@@ -57,8 +57,13 @@ def html_page(destination, template, prefix, stamp, *, target=None):
         f'<p class="notice" role="note">静态快照生成于 {stamp}（北京时间）。'
         '行情、市场状态及数据时效以快照生成时间为准。</p>'
     )
-    html = re.sub(r"(<body[^>]*>)", lambda match: match[0] + "\n" + banner, html, count=1)
     if template == "index.html":
+        datetime_value = stamp.replace(" ", "T") + "+08:00"
+        html = html.replace(
+            "<!-- Pages snapshot time -->",
+            f'<time class="snapshot-stamp" datetime="{datetime_value}" '
+            f'title="静态快照生成于 {stamp}（北京时间）">快照 {stamp[5:]}</time>',
+        )
         html = html.replace('href="/announcements"', 'href="announcements/"')
         html = html.replace(
             '  <a href="/privacy" style="color:inherit">访问统计与隐私说明</a>\n'
@@ -70,6 +75,8 @@ def html_page(destination, template, prefix, stamp, *, target=None):
         )
         if count != 1 or "/api/analytics" in html:
             raise ValueError("首页模板的定时刷新或访问统计脚本已变化")
+    else:
+        html = re.sub(r"(<body[^>]*>)", lambda match: match[0] + "\n" + banner, html, count=1)
     if target:
         html, count = re.subn(
             r"const slug=decodeURIComponent\(location\.pathname[^;]+;",

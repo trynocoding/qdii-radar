@@ -43,7 +43,7 @@
   *{box-sizing:border-box;margin:0;padding:0;}
   html{scroll-behavior:smooth;}
   body{
-    max-width:1480px;margin:0 auto;padding:0 28px 56px;
+    max-width:1400px;margin:0 auto;padding:0 32px 48px;
     background:var(--bg);color:var(--text);line-height:1.5;
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
     -webkit-font-smoothing:antialiased;font-feature-settings:"tnum";
@@ -56,19 +56,20 @@
   /* ============ 顶部导航 ============ */
   .topbar{
     position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;gap:18px;
-    min-height:76px;margin-bottom:22px;border-bottom:1px solid var(--border);background:var(--header-bg);
+    min-height:68px;margin-bottom:14px;border-bottom:1px solid var(--border);background:var(--header-bg);
   }
-  .brand{display:flex;align-items:baseline;gap:12px;min-width:0;}
-  .brand h1{color:var(--text);font-size:20px;font-weight:730;letter-spacing:.1px;white-space:nowrap;}
+  .brand{display:flex;align-items:center;gap:14px;min-width:0;}
+  .brand h1{color:var(--text);font-size:19px;font-weight:750;white-space:nowrap;}
   .brand h1::before{content:"";display:inline-block;width:8px;height:8px;margin:0 9px 1px 0;border-radius:50%;background:var(--primary);box-shadow:0 0 0 4px var(--primary-glow);}
-  .brand-sub{font-size:12px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .snapshot-stamp{font-size:12px;color:var(--text-faint);white-space:nowrap;}
   .topbar-actions{display:flex;align-items:center;gap:9px;flex-shrink:0;}
   .nav-link{font-size:12px;color:var(--text-dim);text-decoration:none;padding:7px 11px;border:1px solid var(--border);border-radius:6px;white-space:nowrap;}
   .nav-link:hover{color:var(--primary);border-color:var(--primary);}
-  .last-update{font-size:12px;color:var(--text-dim);padding:7px 10px;border:1px solid var(--border);border-radius:6px;white-space:nowrap;}
+  .last-update{font-size:12px;color:var(--text-dim);padding:6px 8px;border-radius:6px;white-space:nowrap;}
   .last-update::before{content:"";display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:var(--green);}
   .last-update.is-stale{border-color:var(--red-bd);background:var(--red-bg);color:var(--red);}
   .last-update.is-stale::before{background:var(--red);}
+  body:has(#view-etf:not([hidden])) .last-update{display:none;}
   .icon-btn{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);cursor:pointer;font-size:15px;transition:border-color .16s,background .16s;}
   .icon-btn:hover{border-color:var(--primary);background:var(--surface-2);}
 
@@ -126,12 +127,11 @@
   .share-item span{color:var(--text-faint);}
 
   /* ============ 首页决策摘要 ============ */
-  .decision-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px;}
-  .decision-card{position:relative;min-height:104px;padding:14px 15px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text);text-align:left;cursor:pointer;box-shadow:var(--shadow-sm);transition:border-color .16s,transform .16s,background .16s;}
-  .decision-card:hover{transform:translateY(-1px);border-color:var(--primary);background:var(--surface-2);}
-  .decision-card .label{color:var(--text-dim);font-size:12.5px;}
-  .decision-card .value{display:block;margin-top:5px;font-size:25px;font-weight:760;line-height:1.1;font-variant-numeric:tabular-nums;}
-  .decision-card .note{display:block;margin-top:8px;color:var(--text-faint);font-size:11.5px;}
+  .decision-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:14px;}
+  .decision-card{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);text-align:left;cursor:pointer;}
+  .decision-card:hover{border-color:var(--primary);background:var(--surface-2);}
+  .decision-card .label{color:var(--text-dim);font-size:12px;}
+  .decision-card .value{font-size:18px;font-weight:760;line-height:1;font-variant-numeric:tabular-nums;}
   .decision-card[data-tone="good"] .value{color:var(--green);}
   .decision-card[data-tone="warn"] .value{color:var(--amber);}
   .decision-card[data-tone="risk"] .value{color:var(--red);}
@@ -140,16 +140,26 @@
   /* ============ 内容面板与筛选 ============ */
   .panel{margin-bottom:18px;padding:20px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);}
   .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);}
-  .filter-primary,.advanced-filters,.filter-actions{display:flex;align-items:center;gap:8px;}
+  .filter-primary,.filter-actions{display:flex;align-items:center;gap:8px;}
   .filter-primary{flex:2 1 500px;min-width:0;flex-wrap:wrap;}
-  .advanced-filters{flex:3 1 560px;min-width:0;flex-wrap:wrap;}
+  .advanced-filters{display:none;flex:1 0 100%;min-width:0;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;padding-top:8px;border-top:1px solid var(--border);}
+  .advanced-filters.open{display:grid;}
   .filter-actions{flex:0 0 auto;}
   .filter-primary input{flex:2 1 245px;}
-  .filter-primary select,.advanced-filters select{flex:1 1 132px;}
-  .advanced-toggle{display:none;}
+  .filter-primary select{flex:1 1 132px;}
+  .advanced-filters select{width:100%;min-width:0;}
+  .query-panel{padding:22px 22px 16px;border-radius:14px;box-shadow:var(--shadow-sm);}
+  .query-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px 18px;flex-wrap:wrap;margin-bottom:14px;}
+  .query-heading h2{margin:0;font-size:clamp(21px,2.3vw,28px);font-weight:760;letter-spacing:-.02em;}
+  .query-heading p{color:var(--text-faint);font-size:12px;}
+  .query-panel input,.query-panel select,.query-panel button.btn{height:42px;}
+  .query-panel .table-wrap{border:1px solid var(--border);border-radius:9px;}
+  .quote-status{margin:4px 0 10px;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text-dim);font-size:13px;}
+  .quote-status[hidden]{display:none;}
   .results-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:26px;margin:0 2px 8px;color:var(--text-dim);font-size:12px;}
   .results-meta strong{color:var(--text);font-size:13px;}
   .filter-count{display:inline-flex;min-width:20px;height:20px;align-items:center;justify-content:center;margin-left:5px;padding:0 6px;border-radius:10px;background:var(--primary-glow);color:var(--primary);font-size:11px;}
+  .filter-count[hidden]{display:none;}
   input,select{height:36px;padding:0 11px;border:1px solid var(--border);border-radius:6px;outline:none;background:var(--surface);color:var(--text);font-size:13px;transition:border-color .16s,box-shadow .16s;}
   input::placeholder{color:var(--text-faint);}
   input:focus,select:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-glow);}
@@ -199,12 +209,20 @@
   .decision-amount{font-size:15px;font-weight:760;}
   .arrow{margin:0 5px;color:var(--text-faint);}
   .change-flow{display:flex;align-items:center;flex-wrap:nowrap;gap:3px;}
-  #etf-table{min-width:1000px;}
-  #etf-table th,#etf-table td{padding-top:14px;padding-bottom:14px;}
-  #etf-table td:nth-child(8){min-width:150px;}
-  .iopv-value{font-size:16px;font-weight:680;font-variant-numeric:tabular-nums;}
+  #list-table .fund-name,#etf-table .fund-name{min-width:156px;white-space:normal;overflow-wrap:anywhere;}
+  .product-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;font-weight:680;}
+  .product-meta{margin-top:3px;color:var(--text-faint);font-size:12px;line-height:1.4;}
+  .fund-meta-mobile{display:none;}
+  .list-metric{text-align:right;font-variant-numeric:tabular-nums;}
+  .etf-search{display:flex;flex:2 1 300px;gap:8px;min-width:0;}
+  .etf-search input[type=text]{flex:1 1 0;min-width:0;width:100%;}
+  .etf-search button{flex:none;white-space:nowrap;}
+  #etf-table .list-metric{font-weight:650;}
+  #etf-table .premium-risk-card{justify-content:flex-end;}
+  #etf-table[data-quotes="missing"] :is(th,td).list-metric{display:none;}
+  .iopv-value{font-variant-numeric:tabular-nums;}
   .premium-risk-card{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;}
-  .premium-risk-card>span:first-child{font-size:18px;font-weight:780;}
+  .premium-risk-card>span:first-child{font-size:15px;font-weight:730;}
   .premium-risk-card .premium-note{display:inline;margin:0;font-size:12px;font-weight:650;}
   .etf-meta{margin-top:5px;color:var(--text-faint);font-size:11.5px;}
   .etf-meta summary{width:max-content;color:var(--primary);cursor:pointer;}
@@ -261,11 +279,10 @@
   .data-health strong{margin-right:8px;color:inherit;}
   .request-status{border-color:var(--amber-bd);background:var(--amber-bg);color:var(--text);}
   .request-status button{flex-shrink:0;padding:5px 10px;border:1px solid var(--amber-bd);border-radius:5px;background:var(--surface);color:var(--text);cursor:pointer;}
-  .view-tabs{display:flex;gap:0;overflow-x:auto;margin:0 0 16px;border-bottom:1px solid var(--border);}
-  .view-tab{position:relative;min-height:42px;padding:9px 14px;border:0;background:transparent;color:var(--text-dim);font-size:13.5px;white-space:nowrap;cursor:pointer;}
+  .view-tabs{display:flex;gap:5px;margin:0 0 14px;padding:4px;border:1px solid var(--border);border-radius:10px;background:var(--surface);}
+  .view-tab{min-height:40px;padding:7px 16px;border:0;border-radius:7px;background:transparent;color:var(--text-dim);font-size:14px;white-space:nowrap;cursor:pointer;}
   .view-tab:hover{color:var(--text);}
-  .view-tab[aria-selected="true"]{color:var(--primary);font-weight:650;box-shadow:none;}
-  .view-tab[aria-selected="true"]::after{content:"";position:absolute;right:12px;bottom:-1px;left:12px;height:2px;background:var(--primary);}
+  .view-tab[aria-selected="true"]{color:var(--primary);font-weight:720;background:var(--primary-glow);}
   .row-action{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin-left:6px;padding:2px 7px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--primary);font-size:12px;white-space:nowrap;cursor:pointer;}
   .row-action:hover{border-color:var(--border);background:var(--surface-2);}
   .data-note{color:var(--text-dim);font-size:13px;line-height:1.8;}
@@ -277,7 +294,7 @@
   }
   @media(max-width:820px){
     body{padding:0 14px 48px;}
-    .brand-sub{display:none;}
+    .brand{align-items:flex-start;flex-direction:column;gap:1px;}
     .stat-total{grid-column:span 4;}
     .stat-freshness{grid-column:span 8;}
     .toolbar{padding:10px;}
@@ -286,59 +303,52 @@
     .topbar{min-height:62px;align-items:center;gap:8px;}
     .brand h1{font-size:17px;}
     .brand h1::before{width:7px;height:7px;margin-right:7px;}
-    .topbar-actions{gap:6px;margin-left:auto;}
-    .last-update{max-width:126px;padding:6px 7px;overflow:hidden;text-overflow:ellipsis;}
-    .icon-btn{width:44px;height:44px;}
+    .topbar-actions{gap:6px;margin-left:auto;min-width:0;flex-shrink:1;}
+    .last-update{display:none;}
+    .icon-btn{width:44px;height:44px;flex:none;}
     .notice{align-items:flex-start;font-size:12px;}
-    .view-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;overflow:visible;padding:0 0 8px;border:0;}
-    .view-tab{min-height:44px;padding:8px 5px;border:1px solid var(--border);border-radius:7px;background:var(--surface);font-size:12.5px;}
-    .view-tab[aria-selected="true"]{border-color:var(--primary);background:var(--primary-glow);}
-    .view-tab[aria-selected="true"]::after{display:none;}
+    .view-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;}
+    .view-tab{grid-column:span 2;min-height:40px;padding:6px 4px;font-size:13px;}
+    .view-tab:is([data-view="quota"],[data-view="etf"]){grid-column:span 3;font-weight:700;}
     .decision-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;}
-    .decision-card{min-height:88px;padding:11px 12px;}
-    .decision-card .value{font-size:21px;}
+    .decision-card{min-height:42px;padding:7px 9px;}
+    .decision-card .value{font-size:16px;}
     .stat-total,.stat-freshness,.stat-status,.stat-share{grid-column:span 12;}
     .stat{min-height:0;}
     .panel{padding:14px;}
+    .query-heading{gap:3px;margin-bottom:12px;}
     .toolbar{align-items:stretch;}
     .filter-primary{display:grid;grid-template-columns:1fr 1fr;width:100%;flex-basis:100%;}
     .filter-primary input[type=text]{grid-column:1/-1;width:100%;min-width:0;}
     .filter-primary select{width:100%;min-width:0;}
     .filter-actions{display:grid;grid-template-columns:1fr 1fr;width:100%;}
-    .advanced-toggle{display:block;}
-    .advanced-filters{display:none;grid-template-columns:1fr 1fr;width:100%;flex-basis:100%;}
-    .advanced-filters.open{display:grid;}
-    .advanced-filters select{width:100%;min-width:0;}
-    input,select,button.btn,.advanced-toggle{height:44px;}
+    .advanced-filters{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .etf-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+    .etf-toolbar .etf-search{grid-column:1/-1;}
+    .etf-toolbar :is(input,select){min-width:0;width:100%;}
+    .query-panel :is(input,select,button.btn){height:44px;}
     .quick-filters.index-filters{display:none;}
     .quick-filters.decision-filters{display:none;}
     .quick-filter{min-height:40px;white-space:nowrap;}
-    .results-meta{align-items:flex-start;flex-direction:column;gap:2px;}
-    #list-table thead,#etf-table thead{display:none;}
-    #list-table tbody tr.data-row,#etf-table tbody tr.etf-data-row{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:0 0 10px;padding:12px;border:1px solid var(--border);border-radius:7px;background:var(--surface-2);}
-    #list-table tbody td,#etf-table tbody td{display:flex;flex-direction:column;padding:1px 0;border:0;white-space:normal;}
-    #list-table tbody td::before,#etf-table tbody td::before{margin-bottom:2px;color:var(--text-faint);font-size:10px;letter-spacing:.35px;}
-    #list-table tbody td:nth-child(1)::before{content:"代码";}
-    #list-table tbody td:nth-child(2),#etf-table tbody td:nth-child(1){grid-column:1/-1;}
-    #list-table tbody td:nth-child(2)::before{content:"名称";}
-    #list-table tbody td:nth-child(3)::before{content:"类型";}
-    #list-table tbody td:nth-child(4)::before{content:"份额";}
-    #list-table tbody td:nth-child(5)::before{content:"天天状态";}
-    #list-table tbody td:nth-child(6)::before{content:"天天限额";}
-    #list-table tbody td:nth-child(7)::before{content:"官方直销限额";}
-    #list-table tbody td:nth-child(8)::before{content:"代销数据状态";}
-    #list-table tbody td:nth-child(9)::before{content:"更新时间";}
-    #etf-table{min-width:0;}
-    #etf-table tbody td:nth-child(1)::before{content:"代码 / 简称";}
-    #etf-table tbody td:nth-child(2)::before{content:"跟踪标的";}
-    #etf-table tbody td:nth-child(3)::before{content:"最新价";}
-    #etf-table tbody td:nth-child(4)::before{content:"涨跌幅";}
-    #etf-table tbody td:nth-child(5)::before{content:"成交额";}
-    #etf-table tbody td:nth-child(6)::before{content:"IOPV";}
-    #etf-table tbody td:nth-child(7)::before{content:"折溢价风险";}
-    #etf-table tbody td:nth-child(8)::before{content:"状态与依据";}
-    .row-action{min-width:44px;min-height:44px;}
+    .row-action{min-width:44px;min-height:36px;}
     .pager{justify-content:center;}
+  }
+  @media(max-width:940px){
+    .query-panel .table-wrap{border:0;border-radius:0;}
+    .query-panel :is(#list-table,#etf-table){display:block;}
+    .query-panel :is(#list-tbody,#etf-tbody){display:block;}
+    :is(#list-table,#etf-table)>thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+    #list-table tbody tr.data-row,#etf-table tbody tr.etf-data-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin-bottom:8px;padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2);}
+    :is(.data-row,.etf-data-row)>td{display:block;padding:0;border:0;white-space:normal;text-align:left;overflow-wrap:anywhere;}
+    #etf-table .premium-risk-card{justify-content:flex-start;}
+    :is(.data-row,.etf-data-row)>td[data-label]::before{content:attr(data-label);display:block;margin-bottom:2px;color:var(--text-faint);font-size:11px;font-weight:500;}
+    :is(.data-row,.etf-data-row)>.fund-name{grid-column:1/-1;padding-bottom:8px;border-bottom:1px solid var(--border);}
+    .data-row>.desktop-meta{display:none;}
+    .fund-meta-mobile{display:block;}
+    .etf-data-row>.etf-evidence{grid-column:1/-1;}
+    #etf-table[data-quotes="missing"] .etf-evidence{grid-column:auto;}
+    :is(#list-tbody,#etf-tbody)>tr:not(.data-row,.etf-data-row){display:block;}
+    :is(#list-tbody,#etf-tbody)>tr:not(.data-row,.etf-data-row)>td{display:block;}
   }
 </style>
 </head>
@@ -347,7 +357,7 @@
 <header class="topbar">
   <div class="brand">
     <h1>QDII 场内外监控雷达</h1>
-    <span class="brand-sub">场外额度 · 场内溢价风险</span>
+    <!-- Pages snapshot time -->
   </div>
   <div class="topbar-actions">
     <span class="last-update" id="last-update">加载中…</span>
@@ -355,28 +365,27 @@
   </div>
 </header>
 
-<div class="notice" role="note"><span>公开数据可能延迟或存在渠道差异；交易前请以实际渠道及基金公司公告为准。本网站不构成投资建议。</span><button type="button" class="notice-link" data-open-view="data">了解数据口径</button></div>
-<div class="data-health" id="data-health" role="status" aria-live="polite" hidden></div>
 <div class="request-status" id="request-status" role="status" aria-live="polite" hidden><span id="request-status-text"></span><button type="button" id="request-retry">重试</button></div>
 
 <nav class="view-tabs" role="tablist" aria-label="首页功能">
   <button class="view-tab" type="button" role="tab" tabindex="0" aria-selected="true" aria-controls="view-quota" data-view="quota">查额度</button>
+  <button class="view-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="view-etf" data-view="etf">场内 ETF</button>
   <button class="view-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="view-changes" data-view="changes">最新变化</button>
   <button class="view-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="view-cross" data-view="cross">来源差异</button>
-  <button class="view-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="view-etf" data-view="etf">场内 ETF</button>
   <button class="view-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="view-data" data-view="data">数据说明</button>
 </nav>
 
 <main>
 <section id="view-quota" class="view-section" role="tabpanel">
+<div class="data-health" id="data-health" role="status" aria-live="polite" hidden></div>
 <div class="decision-summary" id="decision-summary" aria-label="关键决策摘要">
-  <button type="button" class="decision-card" data-summary-action="purchasable" data-tone="good"><span class="label">天天在售且可申购</span><strong class="value summary-loading">—</strong><span class="note">点击查看当前可买基金</span></button>
-  <button type="button" class="decision-card" data-summary-action="changes" data-tone="warn"><span class="label">近 7 天状态变化</span><strong class="value summary-loading">—</strong><span class="note">恢复、暂停与限额调整</span></button>
-  <button type="button" class="decision-card" data-summary-action="cross" data-tone="risk"><span class="label">需要人工核对的来源差异</span><strong class="value summary-loading">—</strong><span class="note">明确冲突与渠道口径待确认</span></button>
-  <button type="button" class="decision-card" data-summary-action="etf" data-tone="risk"><span class="label">高溢价风险 ETF</span><strong class="value summary-loading">—</strong><span class="note">严重风险与高风险</span></button>
+  <button type="button" class="decision-card" data-summary-action="purchasable" data-tone="good"><span class="label">天天在售且可申购</span><strong class="value summary-loading">—</strong></button>
+  <button type="button" class="decision-card" data-summary-action="changes" data-tone="warn"><span class="label">近 7 天变化</span><strong class="value summary-loading">—</strong></button>
+  <button type="button" class="decision-card" data-summary-action="cross" data-tone="risk" title="需要人工核对的来源差异"><span class="label">待核对的来源差异</span><strong class="value summary-loading">—</strong></button>
+  <button type="button" class="decision-card" data-summary-action="etf" data-tone="risk"><span class="label">高溢价风险 ETF</span><strong class="value summary-loading">—</strong></button>
 </div>
-<div class="panel">
-  <h2>查询申购状态与额度 <span class="hint">代码 / 名称 / 拼音</span></h2>
+<div class="panel query-panel">
+  <div class="query-heading"><h2>场外申购额度</h2><p>天天基金代销 · 基金公司直销</p></div>
   <div class="quick-filters index-filters" aria-label="常用指数快捷筛选">
     <span class="quick-filter-label">名称中的指数</span>
     <button type="button" class="quick-filter active" data-quick="" aria-pressed="true">全部</button>
@@ -392,9 +401,9 @@
   </div>
   <div class="toolbar">
     <div class="filter-primary">
-      <input type="text" id="q" aria-label="基金代码、名称或拼音" placeholder="输入代码、名称或拼音，自动筛选">
+      <input type="text" id="q" aria-label="基金代码、名称或拼音" placeholder="搜索代码、名称或拼音">
       <select id="purchase_status" aria-label="申购状态">
-        <option value="">全部申购状态</option>
+        <option value="">全部状态</option>
         <option value="purchasable">仅看可申购</option>
         <option value="suspended">暂停申购</option>
         <option value="unknown">申购状态未知</option>
@@ -408,7 +417,10 @@
         <option value="recent">最近更新</option>
       </select>
     </div>
-    <button type="button" class="btn secondary advanced-toggle" id="advanced-toggle" aria-expanded="false" aria-controls="advanced-filters">高级筛选 <span class="filter-count" id="advanced-filter-count">0</span></button>
+    <div class="filter-actions">
+      <button type="button" class="btn secondary advanced-toggle" id="advanced-toggle" aria-expanded="false" aria-controls="advanced-filters">更多筛选 <span class="filter-count" id="advanced-filter-count" hidden></span></button>
+      <button type="button" class="btn secondary" id="clear-filters">清除筛选</button>
+    </div>
     <div class="advanced-filters" id="advanced-filters">
       <select id="share_class" aria-label="份额类别"><option value="">全部份额</option></select>
       <select id="sale_status" aria-label="天天基金渠道状态">
@@ -424,9 +436,8 @@
         <option value="">不限最高额度</option><option value="100">限额 ≤ 100元</option><option value="1000">限额 ≤ 1,000元</option><option value="10000">限额 ≤ 1万元</option><option value="100000">限额 ≤ 10万元</option>
       </select>
     </div>
-    <div class="filter-actions"><button type="button" class="btn secondary" id="clear-filters">清除筛选</button></div>
   </div>
-  <div class="results-meta" aria-live="polite"><span id="list-result-count">正在加载结果…</span><span>输入即筛选，也可按 Enter 立即查询</span></div>
+  <div class="results-meta" aria-live="polite"><span id="list-result-count">正在加载结果…</span></div>
   <div class="table-wrap"><table id="list-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>份额</th><th>天天状态</th><th>天天限额</th><th>官方直销限额</th><th title="仅评价天天基金代销主源的数据时效、完整性和与官网实时观测的一致性，不代表官方直销公告规则或基金评级">代销数据状态</th><th>更新时间</th></tr></thead>
   <tbody id="list-tbody"></tbody></table></div>
   <div class="pager" id="list-pager" aria-label="基金检索分页"></div>
@@ -468,22 +479,25 @@
 </section>
 
 <section id="view-etf" class="view-section" role="tabpanel" hidden>
-  <div class="notice" role="note">高溢价意味着买入成本风险。IOPV 是交易所行情中的基金份额参考净值，不是实时基金净值；仅当最新价与 IOPV 时间一致、行情未过期且状态可靠时参与溢价风险排序。</div>
-  <div class="panel">
-    <h2>场内 QDII ETF 综合雷达 <span class="hint">官方交易所行情 · 工作日 11:00 / 14:00（北京时间）</span></h2>
-    <div class="toolbar">
-      <input type="text" id="etf-q" aria-label="ETF 代码或名称" placeholder="搜索代码 / 名称">
+  <div class="panel query-panel">
+    <div class="query-heading"><h2>场内 ETF 行情</h2><p>工作日 11:00 / 14:00 采集 · 北京时间</p></div>
+    <div class="toolbar etf-toolbar">
+      <div class="etf-search">
+        <input type="text" id="etf-q" aria-label="ETF 代码或名称" placeholder="搜索代码或名称">
+        <button type="button" class="btn" id="etf-search-btn">搜索</button>
+      </div>
       <select id="etf-exchange" aria-label="交易所"><option value="">全部交易所</option><option value="SSE">上交所</option><option value="SZSE">深交所</option></select>
       <select id="etf-target" aria-label="跟踪标的"><option value="">全部跟踪标的</option></select>
       <select id="etf-sort" aria-label="ETF 排序">
-        <option value="premium_risk_desc">溢价风险 高→低</option><option value="premium_asc">折价 / 低溢价优先</option>
-        <option value="amount_desc">成交额 高→低</option><option value="change_desc">涨跌幅 高→低</option>
-        <option value="change_asc">涨跌幅 低→高</option><option value="code_asc">按代码</option>
+        <option value="premium_risk_desc">溢价风险 ↓</option><option value="premium_asc">低溢价优先</option>
+        <option value="amount_desc">成交额 ↓</option><option value="change_desc">涨跌幅 ↓</option>
+        <option value="change_asc">涨跌幅 ↑</option><option value="code_asc">按代码</option>
       </select>
-      <button type="button" class="btn" id="etf-search-btn">搜索</button>
       <button type="button" class="btn secondary" id="etf-clear">清除筛选</button>
     </div>
-    <div class="table-wrap"><table id="etf-table"><thead><tr><th>代码 / 简称</th><th>跟踪标的</th><th>最新价</th><th>涨跌幅</th><th>成交额</th><th title="基金份额参考净值">IOPV</th><th>折溢价风险</th><th>状态与依据</th></tr></thead><tbody id="etf-tbody"></tbody></table></div>
+    <div class="results-meta" aria-live="polite"><span id="etf-result-count">正在加载结果…</span><button type="button" class="notice-link" data-open-view="data">行情口径</button></div>
+    <p id="etf-quote-status" class="quote-status" role="status" hidden></p>
+    <div class="table-wrap"><table id="etf-table"><thead><tr><th>ETF</th><th>跟踪标的</th><th class="list-metric">最新价</th><th class="list-metric">涨跌幅</th><th class="list-metric">成交额</th><th class="list-metric" title="基金份额参考净值">IOPV</th><th class="list-metric">折溢价风险</th><th>状态与依据</th></tr></thead><tbody id="etf-tbody"></tbody></table></div>
     <div class="pager" id="etf-pager" aria-label="ETF 检索分页"></div>
   </div>
 </section>
@@ -495,6 +509,7 @@
     <p>“天天限额”是天天基金渠道锚点；“官方直销限额”展示明确适用于基金公司直销的额度。全渠道公告同时适用于直销，因此也会展示；无法确认渠道的公告仅保留在详情中。</p>
     <p style="margin-top:8px">“代销数据状态”只评价天天基金代销主源的时效、完整性和与官网实时观测的一致性，不代表官方直销公告状态、基金评级或投资风险评价。</p>
     <p style="margin-top:8px">“限额未披露”只表示当前公开规则中没有明确金额，不代表无限额。代销数据较旧、异常或与官网实时观测冲突时，不进入明确额度排名。</p>
+    <p style="margin-top:8px">IOPV 是交易所提供的基金份额参考净值。仅时间匹配、未过期且可信的行情参与折溢价排序。高溢价意味着买入成本风险。</p>
     <p style="margin-top:8px"><a href="https://github.com/trynocoding/qdii-radar" target="_blank" rel="noopener noreferrer">项目与问题反馈</a></p>
   </div>
 </section>
@@ -503,6 +518,7 @@
 <button id="back-top" title="回到顶部" aria-label="回到顶部">↑</button>
 
 <footer class="muted" style="text-align:center;padding:12px 0 0;font-size:11px">
+  <p>公开数据可能延迟或存在渠道差异，交易前请核对实际渠道和基金公司公告。本网站不构成投资建议。</p>
   <a href="/privacy" style="color:inherit">访问统计与隐私说明</a>
   <span aria-hidden="true"> · </span><a href="/analytics" style="color:inherit">管理统计</a>
 </footer>
@@ -1183,7 +1199,9 @@ function decisionFilterIsActive(key){
 function updateFilterUi(){
   const advancedIds=['share_class','sale_status','limit_state','data_quality','max_limit'];
   const count=advancedIds.filter(id=>document.getElementById(id).value).length;
-  document.getElementById('advanced-filter-count').textContent=count;
+  const badge=document.getElementById('advanced-filter-count');
+  badge.textContent=count;
+  badge.hidden=count===0;
   document.querySelectorAll('[data-decision-filter]').forEach(button=>{
     const active=decisionFilterIsActive(button.dataset.decisionFilter);
     button.classList.toggle('active',active);
@@ -1239,15 +1257,15 @@ async function search(page=1, prefetched=null){
     table.setAttribute('aria-busy', 'false');
     tbody.innerHTML =
       items.map(i => `<tr class="data-row" data-code="${esc(i.code)}">
-        <td class="code secondary-cell">${i.code}</td>
-        <td>${esc(i.name)}${anomalyMark(i)}${detailButton(i)}</td>
-        <td class="type secondary-cell">${esc(i.type||'')}</td>
-        <td class="secondary-cell">${clsTag(i.share_class)}</td>
-        <td class="decision-status">${tiantianStatusTag(i)}</td>
-        <td class="limit-val decision-amount">${fmtLimit(i)}</td>
-        <td class="limit-val decision-amount">${fmtOfficialDirect(i)}</td>
-        <td>${dataStateTag(i)}</td>
-        <td class="muted secondary-cell">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+        <td class="code secondary-cell desktop-meta">${esc(i.code)}</td>
+        <td class="fund-name"><div class="product-heading"><span>${esc(i.name)}${anomalyMark(i)}</span>${detailButton(i)}</div><div class="product-meta fund-meta-mobile"><span class="code">${esc(i.code)}</span> · ${esc(i.type||'')}${i.share_class&&i.share_class!=='-'?` · ${esc(i.share_class)} 类`:''}</div></td>
+        <td class="type secondary-cell desktop-meta">${esc(i.type||'')}</td>
+        <td class="secondary-cell desktop-meta">${clsTag(i.share_class)}</td>
+        <td class="decision-status" data-label="天天状态">${tiantianStatusTag(i)}</td>
+        <td class="limit-val decision-amount" data-label="天天限额">${fmtLimit(i)}</td>
+        <td class="limit-val decision-amount" data-label="官方直销限额">${fmtOfficialDirect(i)}</td>
+        <td data-label="代销数据状态">${dataStateTag(i)}</td>
+        <td class="muted secondary-cell" data-label="更新时间">${timeHtml(i.collected_at)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted" style="text-align:center;padding:18px">没有符合条件的基金，请调整筛选。</td></tr>';
     tbody.dataset.loaded = 'true';
     const total = r.total_count;
     document.getElementById('list-result-count').innerHTML=`匹配 <strong>${total}</strong> 只基金`;
@@ -1312,6 +1330,7 @@ function marketSecurityTag(session, security){
 function premiumRiskCell(item){
   const level=item.premium_risk_level||'unavailable';
   const labels={critical:'严重风险',high:'高风险',watch:'关注',normal:'正常',unavailable:'不可用'};
+  if(item.premium_pct==null) return '<span class="muted">暂无可靠数据</span>';
   return `<div class="premium-risk-card"><span>${fmtPct(item.premium_pct)}</span><span class="premium-note">${labels[level]||labels.unavailable}</span></div>`;
 }
 function trackingTargetCell(item){
@@ -1330,7 +1349,12 @@ function etfEvidenceCell(item){
   const riskUrl=risk&&safeEtfUrl(risk.url);
   const riskLink=riskUrl?`<a class="risk-announcement" href="${esc(riskUrl)}" target="_blank" rel="noopener noreferrer">官方风险公告</a>`:'';
   const statusLink=statusAnnouncementLink(item);
-  return `${marketSecurityTag(item.market_session,item.security_status)}<details class="etf-meta"><summary>行情与证据</summary><div class="etf-meta-body"><span>${esc(item.source_name||'-')} · ${timeHtml(item.quote_at)}${item.is_stale?' · 已陈旧':''}</span><span>IOPV：${timeHtml(item.iopv_at)} · ${esc(item.iopv_origin||'来源未知')}</span><span>可信度：${esc(item.premium_quality||'unavailable')}</span>${riskLink}${statusLink}</div></details>`;
+  const status=marketSecurityTag(item.market_session,item.security_status);
+  if(!item.quote_at&&!riskLink&&!statusLink) return status;
+  const quality={reliable:'可靠',stale:'已过期',missing_price:'缺少价格',missing_iopv:'缺少 IOPV',timestamp_missing:'缺少时间',timestamp_mismatch:'观测时间不一致'};
+  const quote=item.quote_at?`<span>${esc(item.source_name||'交易所行情')} · ${timeHtml(item.quote_at)}${item.freshness==='stale'?' · 已陈旧':''}</span>`:'';
+  const iopv=item.iopv_at?`<span>IOPV · ${timeHtml(item.iopv_at)} · ${esc(item.iopv_origin||'来源未知')}</span>`:'';
+  return `${status}<details class="etf-meta"><summary>行情与证据</summary><div class="etf-meta-body">${quote}${iopv}<span>折溢价可信度 · ${quality[item.premium_quality]||'不可用'}</span>${riskLink}${statusLink}</div></details>`;
 }
 function safeEtfUrl(value){
   try{
@@ -1377,12 +1401,19 @@ async function loadEtfs(page=1){
     if(requestId!==etfRequestId) return;
     table.setAttribute('aria-busy','false');
     syncEtfTargets(data.filters&&data.filters.tracking_targets);
-    tbody.innerHTML=(data.items||[]).map(item=>`<tr class="etf-data-row" data-etf-code="${esc(item.code)}" tabindex="0">
-      <td><span class="code">${esc(item.code)}</span><span class="premium-note">${esc(item.name)} · ${item.exchange==='SSE'?'上交所':'深交所'} · 行情 ${timeHtml(item.quote_at)}</span></td>
-      <td class="type">${trackingTargetCell(item)}</td>
-      <td class="limit-val">${fmtDecimal(item.price)}</td><td class="limit-val ${etf_change_class(item.change_pct)}">${item.change_pct==null?'-':fmtPct(item.change_pct)}</td>
-      <td>${fmtAmount(item.amount)}</td><td title="${esc(item.iopv_note||'基金份额参考净值')}"><span class="iopv-value">${fmtDecimal(item.iopv,4)}</span></td>
-      <td class="limit-val premium-risk-${esc(item.premium_risk_level||'unavailable')}" title="${esc(item.premium_risk_note||'')}">${premiumRiskCell(item)}</td><td>${etfEvidenceCell(item)}</td></tr>`).join('')||'<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">暂无结果</td></tr>';
+    const items=data.items||[];
+    const noQuotes=items.length>0&&!items.some(item=>item.quote_at);
+    table.dataset.quotes=noQuotes?'missing':'available';
+    const quoteStatus=document.getElementById('etf-quote-status');
+    quoteStatus.hidden=!noQuotes;
+    quoteStatus.textContent=noQuotes?'当前结果暂无行情快照，可先查看 ETF 资料和跟踪标的。':'';
+    document.getElementById('etf-result-count').innerHTML=`匹配 <strong>${data.total_count}</strong> 只 ETF`;
+    tbody.innerHTML=items.map(item=>`<tr class="etf-data-row" data-etf-code="${esc(item.code)}">
+      <td class="fund-name"><div class="product-heading"><span>${esc(item.name)}</span><button type="button" class="row-action" data-etf-detail aria-expanded="false" aria-label="查看 ${esc(item.code)} ${esc(item.name)} 详情">详情</button></div><div class="product-meta"><span class="code">${esc(item.code)}</span> · ${item.exchange==='SSE'?'上交所':'深交所'}${item.quote_at?` · 行情 ${timeHtml(item.quote_at)}`:''}</div></td>
+      <td class="type" data-label="跟踪标的">${trackingTargetCell(item)}</td>
+      <td class="list-metric" data-label="最新价">${fmtDecimal(item.price)}</td><td class="list-metric ${etf_change_class(item.change_pct)}" data-label="涨跌幅">${item.change_pct==null?'-':fmtPct(item.change_pct)}</td>
+      <td class="list-metric" data-label="成交额">${fmtAmount(item.amount)}</td><td class="list-metric" data-label="IOPV" title="${esc(item.iopv_note||'基金份额参考净值')}"><span class="iopv-value">${fmtDecimal(item.iopv,4)}</span></td>
+      <td class="list-metric premium-risk-${esc(item.premium_risk_level||'unavailable')}" data-label="折溢价风险" title="${esc(item.premium_risk_note||'')}">${premiumRiskCell(item)}</td><td class="etf-evidence">${etfEvidenceCell(item)}</td></tr>`).join('')||'<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">没有符合条件的 ETF，请调整筛选。</td></tr>';
     tbody.dataset.loaded='true';etfLoaded=true;
     renderPager('etf-pager',page,data.total_count,ETF_PAGE_SIZE,'etf');
     currentEtfPage=page;
@@ -1391,6 +1422,7 @@ async function loadEtfs(page=1){
   }catch(e){
     if(requestId!==etfRequestId) return;
     table.setAttribute('aria-busy','false');
+    document.getElementById('etf-result-count').textContent='结果更新失败，请重试';
     if(!hadRows){tbody.innerHTML='<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;color:var(--red)">加载失败</td></tr>';document.getElementById('etf-pager').innerHTML='';}
     reportRequestFailure(
       'etf',
@@ -1401,10 +1433,22 @@ async function loadEtfs(page=1){
 }
 async function showEtfDetail(code,tr){
   const old=document.querySelector('.etf-detail-row');
-  if(old){const same=old.dataset.code===code;old.remove();if(same)return;}
+  if(old){
+    const previous=old.previousElementSibling.querySelector('[data-etf-detail]');
+    previous.setAttribute('aria-expanded','false');
+    previous.removeAttribute('aria-controls');
+    const same=old.dataset.code===code;
+    old.remove();
+    if(same)return;
+  }
   const requestId=++etfDetailRequestId;
   const row=document.createElement('tr');row.className='history-row etf-detail-row';row.dataset.code=code;
-  row.innerHTML='<td colspan="8" class="muted">加载详情…</td>';tr.after(row);
+  const columns=tr.closest('table').dataset.quotes==='missing'?3:8;
+  row.id=`etf-detail-${code}`;
+  row.innerHTML=`<td colspan="${columns}" class="muted">加载详情…</td>`;tr.after(row);
+  const trigger=tr.querySelector('[data-etf-detail]');
+  trigger.setAttribute('aria-expanded','true');
+  trigger.setAttribute('aria-controls',row.id);
   try{
     const response=await fetch('/api/etfs/'+encodeURIComponent(code));
     if(!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1414,13 +1458,13 @@ async function showEtfDetail(code,tr){
     const category={risk:'风险提示',suspension:'停牌',subscription_suspension:'暂停申赎'};
     const anns=(data.announcements||[]).map(item=>{const url=safeEtfUrl(item.url);return `<tr><td>${esc(item.announcement_date||'-')}</td><td><span class="tag ${item.category==='suspension'?'tag-pause':'tag-limit'}">${category[item.category]||'公告'}</span></td><td>${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>`:esc(item.title)}</td></tr>`}).join('');
     const targetHeading=data.product.tracking_target_url?`<a href="${esc(data.product.tracking_target_url)}">${esc(data.product.tracking_target_name||data.product.tracking_target||'跟踪标的未知')}</a>`:esc(data.product.tracking_target||'跟踪标的未知');
-    row.innerHTML=`<td colspan="8"><div class="history"><b>${esc(data.product.name)} · ${targetHeading}</b>
+    row.innerHTML=`<td colspan="${columns}"><div class="history"><b>${esc(data.product.name)} · ${targetHeading}</b>
       <div class="muted" style="margin-top:4px">${esc(data.disclaimer)}</div>
       <div style="height:260px;margin-top:12px"><canvas id="etf-detail-chart"></canvas><div id="etf-chart-empty" class="muted" style="display:none;text-align:center;padding:60px 0">暂无日线历史</div></div>
       <h2 style="margin-top:16px">同跟踪标的 ETF</h2><div class="table-wrap"><table><thead><tr><th>代码</th><th>名称</th><th>交易所</th><th>价格</th><th>折溢价</th><th>成交额</th></tr></thead><tbody>${peers||'<tr><td colspan="6" class="muted">暂无可确认的同标的产品</td></tr>'}</tbody></table></div>
       <h2 style="margin-top:16px">官方公告</h2><div class="table-wrap"><table><thead><tr><th>日期</th><th>类型</th><th>标题</th></tr></thead><tbody>${anns||'<tr><td colspan="3" class="muted">暂无风险或停牌公告</td></tr>'}</tbody></table></div></div></td>`;
     renderEtfChart(data.history||[]);
-  }catch(e){if(row.isConnected)row.innerHTML='<td colspan="8" class="muted" style="color:var(--red)">详情加载失败，已保留列表结果</td>';}
+  }catch(e){if(row.isConnected)row.innerHTML=`<td colspan="${columns}" class="muted" style="color:var(--red)">详情加载失败，已保留列表结果</td>`;}
 }
 function renderEtfChart(history){
   if(etfChart){etfChart.destroy();etfChart=null;}
@@ -1629,10 +1673,6 @@ document.addEventListener('click', e=>{
   if(tr && tr.dataset.code&&!e.target.closest('a,input,select,details,summary')){ showDetail(tr.dataset.code, tr); }
   const etfTr=e.target.closest&&e.target.closest('tr.etf-data-row');
   if(etfTr&&etfTr.dataset.etfCode&&!e.target.closest('a,input,select,details,summary')){showEtfDetail(etfTr.dataset.etfCode,etfTr);}
-});
-document.addEventListener('keydown',e=>{
-  const row=e.target.closest&&e.target.closest('tr.etf-data-row');
-  if(row&&['Enter',' '].includes(e.key)){e.preventDefault();showEtfDetail(row.dataset.etfCode,row);}
 });
 /* 回到顶部 */
 const backTop = document.getElementById('back-top');

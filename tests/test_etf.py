@@ -402,7 +402,7 @@ class TestEtfTemplate(TemporaryDatabaseCase):
         self.assertIn("name==='etf'&&!etfLoaded", html)
         self.assertIn("if(!hadRows)", html)
         self.assertIn("#etf-table tbody tr.etf-data-row", html)
-        self.assertIn("溢价风险 高→低", html)
+        self.assertIn('value="premium_risk_desc">溢价风险 ↓', html)
         self.assertIn("premium-risk-critical", html)
         self.assertIn("item.risk_announcement", html)
         self.assertIn("function marketSecurityTag(session, security)", html)
