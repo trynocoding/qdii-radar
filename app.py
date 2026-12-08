@@ -32,7 +32,7 @@ from snapshots import (
     source_freshness,
 )
 from tracking_targets import canonical_target_id
-from market_sessions import market_session as scheduled_market_session
+from market_sessions import ETF_QUOTE_TIMES, market_session as scheduled_market_session
 from config import (
     SOURCE_EASTMONEY, SOURCE_GUANGFA, SOURCE_BOSERA, SOURCE_EFUNDS,
     SOURCE_JIANXIN, SOURCE_DISPLAY, STALE_THRESHOLD_MINUTES, TREND_DAYS,
@@ -918,7 +918,7 @@ def _etf_item(row, *, market_session=None, market_now=None):
     else:
         item["premium_risk_level"] = "normal"
     item["premium_risk_note"] = "高溢价意味着二级市场买入成本可能明显高于基金份额参考净值"
-    item["iopv_note"] = "IOPV 为交易所行情中的基金份额参考净值，不是实时基金净值"
+    item["iopv_note"] = "IOPV 为行情快照中的基金份额参考净值"
     scheduled_session = market_session or _market_session(current)
     try:
         quote_time = datetime.fromisoformat(item.get("quote_at") or "")
@@ -1069,6 +1069,7 @@ def list_etfs(q: str = Query(default=""),
         "offset": offset,
         "items": items,
         "filters": {"exchanges": ["SSE", "SZSE"], "tracking_targets": targets},
+        "quote_times": [f"{clock:%H:%M}" for clock in ETF_QUOTE_TIMES],
         "disclaimer": "IOPV 仅为基金份额参考净值；本页展示客观行情，不构成买卖建议。",
     }
 
@@ -1126,7 +1127,7 @@ def etf_detail(code: str = Path(pattern=r"^\d{6}$")):
         "history": list(reversed(history)),
         "peers": peers,
         "announcements": announcements,
-        "disclaimer": "IOPV 仅为基金份额参考净值；折溢价仅在同一交易所行情快照内计算。",
+        "disclaimer": "IOPV 为基金份额参考净值，折溢价按同一来源的行情快照计算。",
     }
 
 

@@ -145,6 +145,7 @@ docker compose exec -T scheduler python scripts/backup_db.py \
 
 - `/health/ready` 只证明 Web 可访问数据库；调度器健康检查还会识别卡住批次及长期无成功采集。
 - `collect_log.no_data` 与 `fail` 含义不同：前者通常是源页面缺字段，后者是请求或解析失败。突然大幅升高时应暂停自动结论并检查源站契约。
+- 外部定时器调整场内行情采集时刻时，给采集和静态导出任务设置相同的 `QDII_ETF_QUOTE_TIMES`（北京时间，如 `11:00,14:00`），以同步页面提示和快照时效判定。
 - SQLite 适合当前单机部署。如果需要多副本 Web，可共享只读副本或先迁移 PostgreSQL；不要启动多个 scheduler 写同一 SQLite。
 - 生产默认关闭 API 文档。本地调试可用 `QDII_DOCS=1 python app.py`。
 - 生产默认关闭重复的 Uvicorn access log，由 Caddy 输出已掩码且删除搜索词的访问日志；本地调试如确需逐请求日志可设置 `QDII_ACCESS_LOG=1`。

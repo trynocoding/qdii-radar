@@ -100,11 +100,13 @@ SOURCE_CSRC_EID = "csrc_eid"
 # ---- 沪深交易所公开 ETF 数据 ----
 SOURCE_SSE = "sse"
 SOURCE_SZSE = "szse"
+SOURCE_TENCENT_ETF = "tencent_etf"
 SSE_ETF_LIST_URL = "https://query.sse.com.cn/commonSoaQuery.do"
 SSE_ETF_QUOTE_URL = "https://yunhq.sse.com.cn:32042/v1/sh1/list/exchange/etf"
 SSE_ETF_ANNOUNCEMENT_URL = "https://query.sse.com.cn/commonQuery.do"
 SZSE_REPORT_URL = "https://www.szse.cn/api/report/ShowReport/data"
 SZSE_ETF_QUOTE_URL = "https://www.szse.cn/api/market/ssjjhq/getTimeData"
+TENCENT_ETF_QUOTE_URL = "https://qt.gtimg.cn/q="
 SZSE_ETF_ANNOUNCEMENT_URL = "https://www.szse.cn/api/disc/announcement/annList"
 SZSE_ETF_PCF_URL = "https://reportdocs.static.szse.cn/files/text/etf/ETF{code}{date}.txt"
 
@@ -130,6 +132,7 @@ SOURCE_DISPLAY = {
     SOURCE_GUOTAI: "国泰基金官方公告",
     SOURCE_SSE: "上海证券交易所",
     SOURCE_SZSE: "深圳证券交易所",
+    SOURCE_TENCENT_ETF: "腾讯行情（备用）",
 }
 
 # 基金管理人(公司简称, 来自 jbgk 页"基金管理人"字段) -> 基金公司官网数据源

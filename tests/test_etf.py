@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, time, timezone, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -334,7 +334,44 @@ class TestEtfApi(TemporaryDatabaseCase):
         self.assertEqual(item["freshness"], "stale")
         self.assertIsNone(item["premium_pct"])
 
+    def test_quote_collection_recovers_szse_outage_with_same_snapshot_iopv(self):
+        fields = [""] * 88
+        for index, value in {
+            2: "159605", 3: "0.870", 4: "0.850", 30: "20260810101523",
+            32: "2.35", 57: "870.00", 61: "ETF", 78: "0.860",
+            81: "0.800", 82: "CNY",
+        }.items():
+            fields[index] = value
+        tencent = Mock(content=('v_sz159605="' + "~".join(fields) + '";').encode())
+        responses = [Mock(json=lambda: fixture("sse_etf_quotes.json")), None, tencent]
+        now = datetime(2026, 8, 10, 10, 16, tzinfo=BJT)
+        self.set_current_quote_time("2026-08-10T09:30:00+08:00")
+        with patch("collectors.etf.http_get", side_effect=responses), \
+                patch("collectors.etf.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            self.assertEqual(collect_etf_quotes(limit=2), (2, 0, 0))
+        self.publish_etf()
+        with patch("app._now", return_value=now):
+            item = app.list_etfs(q="159605", limit=20, offset=0)["items"][0]
+        self.assertEqual(item["source"], "tencent_etf")
+        self.assertEqual(item["price_at"], item["iopv_at"])
+        self.assertEqual(item["amount"], 8_700_000)
+        self.assertAlmostEqual(item["premium_pct"], (0.870 / 0.860 - 1) * 100)
+        self.assertEqual(item["security_status"], "unknown")
+
+    def test_configured_quote_schedule_keeps_previous_batch_during_collection(self):
+        self.set_current_quote_time("2026-08-10T13:43:00+08:00")
+        times = (time(13, 43), time(14, 13))
+        with patch("snapshots.ETF_QUOTE_TIMES", times, create=True):
+            for minute, expected in ((10, "fresh"), (16, "fresh"), (19, "stale")):
+                with self.subTest(minute=minute):
+                    now = datetime(2026, 8, 10, 14, minute, tzinfo=BJT)
+                    with patch("app._now", return_value=now):
+                        item = app.list_etfs(q="513100", limit=20, offset=0)["items"][0]
+                    self.assertEqual(item["freshness"], expected)
+
     def test_incomplete_quote_does_not_destroy_last_complete_premium_snapshot(self):
+        self.set_current_quote_time("2026-08-10T09:30:00+08:00")
         complete = parse_sse_quotes(fixture("sse_etf_quotes.json"))[0]
         complete["quote_at"] = "2026-08-10T15:00:00+08:00"
         complete["price_at"] = complete["quote_at"]
@@ -381,8 +418,12 @@ class TestEtfApi(TemporaryDatabaseCase):
         responses = [
             Mock(json=lambda: fixture("sse_etf_quotes.json")),
             Mock(json=lambda: szse),
+            None,
         ]
-        with patch("collectors.etf.http_get", side_effect=responses):
+        self.set_current_quote_time("2026-08-10T09:30:00+08:00")
+        with patch("collectors.etf.http_get", side_effect=responses), \
+                patch("collectors.etf.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 8, 10, 10, 16, tzinfo=BJT)
             result = collect_etf_quotes(limit=2)
         self.assertEqual(result, (1, 1, 0))
         with db.get_conn() as conn:

@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 
 from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.combining import OrTrigger
 from apscheduler.triggers.cron import CronTrigger
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -29,7 +30,7 @@ from config import (  # noqa: E402
 )
 from quota_store import finish_run, start_run  # noqa: E402
 from snapshots import publish_snapshot  # noqa: E402
-from market_sessions import ETF_QUOTE_HOURS, quote_collection_allowed  # noqa: E402
+from market_sessions import ETF_QUOTE_TIMES, quote_collection_allowed  # noqa: E402
 
 log = logging.getLogger(__name__)
 BJT = timezone(timedelta(hours=8))  # 北京时间
@@ -252,12 +253,14 @@ def start_scheduler():
     sched.add_job(job_official_rules, CronTrigger(day_of_week="mon-fri", hour=8, minute=55))
     sched.add_job(job_etf_metadata, CronTrigger(day_of_week="mon-fri", hour=8, minute=20))
     sched.add_job(job_etf_announcements, CronTrigger(day_of_week="mon-fri", hour=8, minute=45))
-    sched.add_job(job_etf_quotes, CronTrigger(
-        day_of_week="mon-fri", hour=",".join(map(str, ETF_QUOTE_HOURS)), minute=0
-    ))
+    sched.add_job(job_etf_quotes, OrTrigger([
+        CronTrigger(day_of_week="mon-fri", hour=clock.hour, minute=clock.minute)
+        for clock in ETF_QUOTE_TIMES
+    ]))
     sched.add_job(job_analytics_maintenance, CronTrigger(hour=3, minute=10))
     sched.add_job(job_maintenance, CronTrigger(day_of_week="sun", hour=3, minute=20))
-    log.info("调度器已启动: ETF元数据8:20, ETF公告8:45, ETF行情11:00和14:00; 场外任务保持原计划")
+    log.info("调度器已启动: ETF元数据8:20, ETF公告8:45, ETF行情%s",
+             " / ".join(f"{clock:%H:%M}" for clock in ETF_QUOTE_TIMES))
     try:
         sched.start()
     except (KeyboardInterrupt, SystemExit):

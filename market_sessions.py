@@ -1,9 +1,24 @@
 """沪深场内行情的常规时段与采集窗口。"""
+import os
+from datetime import time
 from zoneinfo import ZoneInfo
 
 
 BJT = ZoneInfo("Asia/Shanghai")
-ETF_QUOTE_HOURS = (11, 14)
+
+
+def _etf_quote_times():
+    value = os.getenv("QDII_ETF_QUOTE_TIMES", "11:00,14:00")
+    try:
+        times = {time.fromisoformat(part.strip()) for part in value.split(",")}
+        if any(t.tzinfo or t.second or t.microsecond for t in times):
+            raise ValueError
+    except ValueError:
+        raise ValueError("QDII_ETF_QUOTE_TIMES 应为逗号分隔的 HH:MM（北京时间）") from None
+    return tuple(sorted(times))
+
+
+ETF_QUOTE_TIMES = _etf_quote_times()
 
 
 def _as_bjt(value):

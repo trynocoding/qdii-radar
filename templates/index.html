@@ -459,7 +459,7 @@
 
 <section id="view-etf" class="view-section" role="tabpanel" hidden>
   <div class="panel query-panel">
-    <div class="query-heading"><h2>场内 ETF 行情</h2><p>工作日 11:00 / 14:00 采集 · 北京时间</p></div>
+    <div class="query-heading"><h2>场内 ETF 行情</h2><p id="etf-quote-schedule">交易日定时采集 · 北京时间</p></div>
     <div class="toolbar etf-toolbar">
       <div class="etf-search">
         <input type="text" id="etf-q" aria-label="ETF 代码或名称" placeholder="搜索代码或名称">
@@ -1315,7 +1315,10 @@ function marketSecurityTag(session, security){
 function premiumRiskCell(item){
   const level=item.premium_risk_level||'unavailable';
   const labels={critical:'严重风险',high:'高风险',watch:'关注',normal:'正常',unavailable:'不可用'};
-  if(item.premium_pct==null) return '<span class="muted">暂无可靠数据</span>';
+  if(item.premium_pct==null){
+    const reasons={stale:'行情已过期',missing_price:'缺少最新价',missing_iopv:'缺少 IOPV',timestamp_missing:'缺少行情时间',timestamp_mismatch:'行情与 IOPV 时间不一致'};
+    return `<span class="muted">${reasons[item.premium_quality]||'暂无可靠数据'}</span>`;
+  }
   return `<div class="premium-risk-card"><span>${fmtPct(item.premium_pct)}</span><span class="premium-note">${labels[level]||labels.unavailable}</span></div>`;
 }
 function trackingTargetCell(item){
@@ -1338,7 +1341,7 @@ function etfEvidenceCell(item){
   if(!item.quote_at&&!riskLink&&!statusLink) return status;
   const quality={reliable:'可靠',stale:'已过期',missing_price:'缺少价格',missing_iopv:'缺少 IOPV',timestamp_missing:'缺少时间',timestamp_mismatch:'观测时间不一致'};
   const quote=item.quote_at?`<span>${esc(item.source_name||'交易所行情')} · ${timeHtml(item.quote_at)}${item.freshness==='stale'?' · 已陈旧':''}</span>`:'';
-  const iopv=item.iopv_at?`<span>IOPV · ${timeHtml(item.iopv_at)} · ${esc(item.iopv_origin||'来源未知')}</span>`:'';
+  const iopv=item.iopv_at?`<span>IOPV · ${timeHtml(item.iopv_at)}</span>`:'';
   return `${status}<details class="etf-meta"><summary>行情与证据</summary><div class="etf-meta-body">${quote}${iopv}<span>折溢价可信度 · ${quality[item.premium_quality]||'不可用'}</span>${riskLink}${statusLink}</div></details>`;
 }
 function safeEtfUrl(value){
@@ -1386,6 +1389,8 @@ async function loadEtfs(page=1){
     if(requestId!==etfRequestId) return;
     table.setAttribute('aria-busy','false');
     syncEtfTargets(data.filters&&data.filters.tracking_targets);
+    if(data.quote_times?.length) document.getElementById('etf-quote-schedule').textContent=
+      `交易日 ${data.quote_times.join(' / ')} 采集 · 北京时间`;
     const items=data.items||[];
     const noQuotes=items.length>0&&!items.some(item=>item.quote_at);
     table.dataset.quotes=noQuotes?'missing':'available';

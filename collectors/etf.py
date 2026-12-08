@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import math
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -9,6 +10,7 @@ from collectors.http_utils import http_get, http_post
 from config import (
     SOURCE_SSE,
     SOURCE_SZSE,
+    SOURCE_TENCENT_ETF,
     SSE_ETF_ANNOUNCEMENT_URL,
     SSE_ETF_LIST_URL,
     SSE_ETF_QUOTE_URL,
@@ -16,8 +18,10 @@ from config import (
     SZSE_ETF_ANNOUNCEMENT_URL,
     SZSE_ETF_PCF_URL,
     SZSE_REPORT_URL,
+    TENCENT_ETF_QUOTE_URL,
 )
 from db import get_conn
+from snapshots import source_freshness
 from tracking_targets import canonical_target_id
 
 log = logging.getLogger(__name__)
@@ -31,7 +35,7 @@ def _number(value, *, positive=False):
         result = float(value)
     except (TypeError, ValueError):
         return None
-    if positive and result <= 0:
+    if not math.isfinite(result) or (positive and result <= 0):
         return None
     return result
 
@@ -449,6 +453,71 @@ def _has_complete_premium_snapshot(row):
     )
 
 
+def parse_tencent_quotes(payload, tickers):
+    """腾讯 ETF 报价内的成交价、时间和 IOPV 属于同一快照。"""
+    rows = {}
+    for quote in re.finditer(r'v_((?:sh|sz)\d{6})="([^"\r\n]*)";', payload):
+        ticker, raw = quote.groups()
+        fields = raw.split("~")
+        if (ticker not in tickers or len(fields) <= 82 or fields[2] != ticker[2:]
+                or fields[61] != "ETF" or fields[82] != "CNY"):
+            continue
+        stamp = fields[30]
+        quote_at = _exchange_time(stamp[:8], stamp[8:]) if re.fullmatch(r"\d{14}", stamp) else None
+        price = _number(fields[3], positive=True)
+        iopv = _number(fields[78], positive=True)
+        amount = _number(fields[57])  # 原始精度，单位为万元
+        rows[ticker[2:]] = {
+            "code": ticker[2:],
+            "exchange": "SSE" if ticker.startswith("sh") else "SZSE",
+            "source": SOURCE_TENCENT_ETF,
+            "price": price,
+            "previous_close": _number(fields[4], positive=True),
+            "change_pct": _number(fields[32]),
+            "amount": amount * 10_000 if amount is not None and amount >= 0 else None,
+            "iopv": iopv,
+            "iopv_origin": "tencent_quote_row",
+            "premium_pct": _premium(price, iopv, price_at=quote_at, iopv_at=quote_at),
+            "security_status": "unknown",
+            "raw_phase_code": None,
+            "quote_at": quote_at,
+            "price_at": quote_at,
+            "iopv_at": quote_at if iopv is not None else None,
+        }
+    return rows
+
+
+def _fresh_premium_snapshot(row, now):
+    return (
+        row is not None and _has_complete_premium_snapshot(row)
+        and source_freshness(row["source"], row["quote_at"], domain="etf", now=now) == "fresh"
+    )
+
+
+def _collect_tencent_quotes(tickers):
+    rows = {}
+    for start in range(0, len(tickers), 50):
+        batch = tickers[start:start + 50]
+        response = http_get(
+            TENCENT_ETF_QUOTE_URL + ",".join(batch),
+            headers={"Referer": "https://gu.qq.com/"},
+        )
+        if response is not None:
+            rows.update(parse_tencent_quotes(response.content.decode("gb18030", errors="replace"), batch))
+    return rows
+
+
+def _quote_payload(response):
+    if response is not None:
+        try:
+            data = response.json()
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            log.warning("交易所行情返回无法解析的 JSON")
+    return None
+
+
 def _save_quotes(rows, *, now=None):
     saved_at = (now or datetime.now(BJT)).isoformat(timespec="seconds")
     prepared = [
@@ -468,7 +537,9 @@ def _save_quotes(rows, *, now=None):
             "VALUES (:code,:exchange,:source,:price,:previous_close,:change_pct,:amount,:iopv,"
             ":iopv_origin,:premium_pct,:security_status,:raw_phase_code,:quote_at,:price_at,"
             ":iopv_at,0,:updated_at) "
-            "ON CONFLICT(code) DO UPDATE SET exchange=excluded.exchange,source=excluded.source,"
+            "ON CONFLICT(code) DO UPDATE SET exchange=excluded.exchange,"
+            "source=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
+            "THEN excluded.source ELSE etf_quotes.source END,"
             "price=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
             "THEN excluded.price ELSE etf_quotes.price END,"
             "previous_close=CASE WHEN :_premium_complete OR etf_quotes.premium_pct IS NULL "
@@ -492,7 +563,8 @@ def _save_quotes(rows, *, now=None):
             "THEN excluded.iopv_at ELSE etf_quotes.iopv_at END,"
             "is_stale=CASE WHEN :_premium_complete THEN 0 "
             "WHEN etf_quotes.premium_pct IS NOT NULL THEN 1 ELSE 0 END,"
-            "updated_at=excluded.updated_at",
+            "updated_at=excluded.updated_at "
+            "WHERE excluded.quote_at>=etf_quotes.quote_at",
             prepared,
         )
         for row in rows:
@@ -507,7 +579,8 @@ def _save_quotes(rows, *, now=None):
                     "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(code,trade_date) DO UPDATE SET "
                     "source=excluded.source,close_price=excluded.close_price,iopv=excluded.iopv,"
                     "premium_pct=excluded.premium_pct,amount=excluded.amount,quote_at=excluded.quote_at "
-                    "WHERE excluded.premium_pct IS NOT NULL OR etf_daily.premium_pct IS NULL",
+                     "WHERE excluded.quote_at>=etf_daily.quote_at AND "
+                     "(excluded.premium_pct IS NOT NULL OR etf_daily.premium_pct IS NULL)",
                     (row["code"], quote_dt.date().isoformat(), row["source"], row["price"],
                      row["iopv"], row["premium_pct"], row["amount"], quote_at),
                 )
@@ -531,42 +604,58 @@ def collect_etf_quotes(limit=None):
         sse_limit = (limit + 1) // 2
         sse_codes = sse_codes[:sse_limit]
         szse_codes = szse_codes[:limit - sse_limit]
-    success = no_data = fail = 0
+    rows = {}
+    failed = set()
     if sse_codes:
         response = http_get(
             SSE_ETF_QUOTE_URL,
             params={"select": SSE_QUOTE_FIELDS, "begin": 0, "end": 2000},
             headers={"Referer": SSE_REFERER},
         )
-        if response is None:
-            _mark_stale(sse_codes)
-            fail += len(sse_codes)
+        payload = _quote_payload(response)
+        if payload is None:
+            failed.update(sse_codes)
         else:
-            rows = parse_sse_quotes(response.json(), set(sse_codes))
-            found = {row["code"] for row in rows}
-            _save_quotes(rows)
-            complete = sum(_has_complete_premium_snapshot(row) for row in rows)
-            success += complete
-            no_data += len(rows) - complete
-            missing = [code for code in sse_codes if code not in found]
-            _mark_stale(missing)
-            no_data += len(missing)
+            rows.update((row["code"], row) for row in parse_sse_quotes(payload, set(sse_codes)))
     for code in szse_codes:
         response = http_get(
             SZSE_ETF_QUOTE_URL,
             params={"marketId": 1, "code": code},
             headers={"Referer": SZSE_REFERER},
+            timeout=3,
+            max_retry=0,
         )
-        row = parse_szse_quote(response.json()) if response is not None else None
-        if row and row.get("quote_at"):
-            _save_quotes([row])
-            if _has_complete_premium_snapshot(row):
-                success += 1
-            else:
-                no_data += 1
+        payload = _quote_payload(response)
+        row = parse_szse_quote(payload) if payload is not None else None
+        if row and row["code"] == code and row.get("quote_at"):
+            rows[code] = row
         else:
-            _mark_stale([code])
-            fail += 1
+            failed.add(code)
+
+    now = datetime.now(BJT)
+    tickers = {code: "sh" + code for code in sse_codes}
+    tickers.update({code: "sz" + code for code in szse_codes})
+    candidates = [
+        ticker for code, ticker in tickers.items()
+        if not _fresh_premium_snapshot(rows.get(code), now)
+        and (rows.get(code) or {}).get("security_status") != "suspended"
+    ]
+    backup = _collect_tencent_quotes(candidates)
+    recovered = 0
+    for code, row in backup.items():
+        if not _fresh_premium_snapshot(row, now):
+            continue
+        rows[code] = row
+        failed.discard(code)
+        recovered += 1
+    if candidates:
+        log.info("腾讯 ETF 备用行情: 请求%d 恢复%d", len(candidates), recovered)
+
+    _save_quotes(rows.values(), now=now)
+    _mark_stale([code for code in tickers if code not in rows])
+    success = sum(_fresh_premium_snapshot(row, now) for row in rows.values())
+    fail = len(failed)
+    no_data = len(tickers) - success - fail
     return success, no_data, fail
 
 
